@@ -114,6 +114,7 @@
     <string name="theme_package_active">Текущая тема: %1$s</string>
     <string name="theme_package_import">Импорт пакета темы</string>
     <string name="theme_package_export">Экспорт пакета темы</string>
+    <string name="theme_package_share">Поделиться пакетом темы</string>
     <string name="theme_package_preview">Предпросмотр пакета темы</string>
     <string name="theme_package_layout">Раскладка экрана «Сейчас играет»: %1$s</string>
     <string name="theme_package_apply">Применить тему</string>
@@ -124,6 +125,7 @@
     <string name="theme_package_open_failed">Не удалось открыть пакет темы.</string>
     <string name="theme_package_exported">Пакет темы сохранён.</string>
     <string name="theme_package_export_failed">Не удалось сохранить пакет темы.</string>
+    <string name="theme_package_share_failed">Не удалось поделиться пакетом темы.</string>
     <string name="theme_package_apply_failed">Не удалось сохранить настройки оформления.</string>
     <string name="theme_package_changed">Настройки оформления изменились после импорта.</string>
     <string name="settings_theme">Тема</string>

@@ -1,6 +1,10 @@
 package io.github.lorddetson.piplayer.ui.settings
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.ActivityResultRegistry
@@ -14,6 +18,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -21,14 +26,24 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.core.app.ActivityOptionsCompat
+import androidx.core.content.IntentCompat
+import androidx.datastore.preferences.core.Preferences
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.lorddetson.piplayer.TestFiles
 import io.github.lorddetson.piplayer.settings.AppearanceSettings
 import io.github.lorddetson.piplayer.settings.BottomDestination
 import io.github.lorddetson.piplayer.settings.bottomNavigationLayouts
+import io.github.lorddetson.piplayer.settings.CustomTheme
+import io.github.lorddetson.piplayer.settings.CustomThemesSettings
+import io.github.lorddetson.piplayer.settings.CustomThemeWrite
 import io.github.lorddetson.piplayer.settings.NowPlayingLayout
 import io.github.lorddetson.piplayer.settings.MiniPlayerElement
 import io.github.lorddetson.piplayer.settings.NowPlayingElement
+import io.github.lorddetson.piplayer.settings.SettingsFiles
 import io.github.lorddetson.piplayer.settings.miniPlayerPanels
 import io.github.lorddetson.piplayer.settings.nowPlayingPanels
 import io.github.lorddetson.piplayer.settings.ThemeMode
@@ -37,6 +52,9 @@ import io.github.lorddetson.piplayer.settings.ThemePackageRead
 import io.github.lorddetson.piplayer.settings.librarytabs.LibraryTabsSettings
 import io.github.lorddetson.piplayer.ui.theme.PiPlayerTheme
 import java.io.File
+import java.nio.file.Files
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.assertj.core.api.Assertions.assertThat
@@ -54,12 +72,21 @@ class ThemePackageScreenTest {
 
     private val context = TestFiles.targetContext
     private val settings = AppearanceSettings(context)
+    private val preferences = SettingsFiles.settings(context)
     private lateinit var packageFile: File
+    private lateinit var initialPreferences: Preferences
+    private var importUri: Uri? = null
+    private var shareUnavailable = false
+    private val choosers = CopyOnWriteArrayList<Intent>()
+    private val screenOwner = object : LifecycleOwner {
+        override val lifecycle = LifecycleRegistry(this)
+    }
 
     @Before
     fun setInitialAppearance() {
         packageFile = File.createTempFile("theme-package-", ".json", context.cacheDir)
         runBlocking {
+            initialPreferences = preferences.data.first()
             settings.setTheme(ThemeMode.SYSTEM)
             settings.setNowPlayingLayout(NowPlayingLayout.STANDARD)
         }
@@ -71,13 +98,22 @@ class ThemePackageScreenTest {
                     input: I,
                     options: ActivityOptionsCompat?,
                 ) {
-                    check(contract is ActivityResultContracts.OpenDocument || contract is ActivityResultContracts.CreateDocument)
-                    dispatchResult(requestCode, Uri.fromFile(packageFile))
+                    when (contract) {
+                        is ActivityResultContracts.OpenDocument -> dispatchResult(requestCode, importUri ?: Uri.fromFile(packageFile))
+                        is ActivityResultContracts.CreateDocument -> dispatchResult(requestCode, Uri.fromFile(packageFile))
+                        is ActivityResultContracts.StartActivityForResult -> {
+                            if (shareUnavailable) throw ActivityNotFoundException()
+                            choosers.add(input as Intent)
+                            dispatchResult(requestCode, Activity.RESULT_CANCELED, null)
+                        }
+                        else -> error("Unexpected contract: ${contract::class.java.name}")
+                    }
                 }
             }
         }
+        compose.runOnUiThread { screenOwner.lifecycle.currentState = Lifecycle.State.RESUMED }
         compose.setContent {
-            CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker, LocalLifecycleOwner provides screenOwner) {
                 PiPlayerTheme { SettingsScreen(onBack = {}, onOpenFolders = {}) }
             }
         }
@@ -85,11 +121,9 @@ class ThemePackageScreenTest {
 
     @After
     fun resetAppearance() {
+        compose.runOnIdle { screenOwner.lifecycle.currentState = Lifecycle.State.DESTROYED }
         packageFile.delete()
-        runBlocking {
-            settings.setTheme(ThemeMode.SYSTEM)
-            settings.setNowPlayingLayout(NowPlayingLayout.STANDARD)
-        }
+        runBlocking { preferences.updateData { initialPreferences } }
     }
 
     @Test
@@ -174,6 +208,125 @@ class ThemePackageScreenTest {
     }
 
     @Test
+    fun shareSendsImmutableJsonSnapshotsThatCanBeImportedAndUndone() {
+        val first = sharePackage(1)
+        val initialBytes = checkNotNull(context.contentResolver.openInputStream(first)).use { it.readBytes() }
+        val expected = decodeSharedPackage(first)
+        assertThat(expected.theme.layout).isEqualTo(NowPlayingLayout.STANDARD)
+
+        runBlocking { settings.setNowPlayingLayout(NowPlayingLayout.EXPANDED) }
+        val second = sharePackage(2)
+        assertThat(second).isNotEqualTo(first)
+        assertThat(decodeSharedPackage(second).theme.layout).isEqualTo(NowPlayingLayout.EXPANDED)
+        val retainedBytes = checkNotNull(context.contentResolver.openInputStream(first)).use { it.readBytes() }
+        assertThat(retainedBytes).isEqualTo(initialBytes)
+
+        importUri = first
+        importPackage()
+        await("theme_package_preview")
+        assertThat(settings.read().customTheme).isNull()
+        assertThat(settings.read().nowPlayingLayout).isEqualTo(NowPlayingLayout.EXPANDED)
+        compose.onNodeWithTag("theme_package_apply").performClick()
+        compose.waitUntil(5_000) { settings.read().customTheme?.name == expected.theme.name }
+        assertThat(settings.read().nowPlayingLayout).isEqualTo(NowPlayingLayout.STANDARD)
+        await("theme_package_undo")
+        compose.onNodeWithTag("theme_package_undo").performScrollTo().performClick()
+        compose.waitUntil(5_000) { settings.read().customTheme == null }
+        assertThat(settings.read().nowPlayingLayout).isEqualTo(NowPlayingLayout.EXPANDED)
+        assertThat(choosers).hasSize(2)
+    }
+
+    @Test
+    fun shareWaitsForTheForegroundAndLaunchesOnce() {
+        compose.runOnIdle { screenOwner.lifecycle.currentState = Lifecycle.State.STARTED }
+        clickShare()
+        compose.runOnIdle {
+            assertThat(choosers).isEmpty()
+            screenOwner.lifecycle.currentState = Lifecycle.State.RESUMED
+        }
+        assertThat(decodeSharedPackage(awaitSharedPackage(1)).theme.layout).isEqualTo(NowPlayingLayout.STANDARD)
+        compose.runOnIdle {
+            screenOwner.lifecycle.currentState = Lifecycle.State.STARTED
+            screenOwner.lifecycle.currentState = Lifecycle.State.RESUMED
+        }
+        compose.runOnIdle { assertThat(choosers).hasSize(1) }
+    }
+
+    @Test
+    fun anUnavailableChooserLeavesEarlierSnapshotsIntactAndTheNextShareWorks() = withIsolatedShareCache { directory ->
+        val now = System.currentTimeMillis()
+        val previousBytes = ThemePackageCodec.encode(runBlocking { settings.exportThemePackage { "Earlier theme" } })
+        val recent = (1..16).map { seedSnapshot(directory, "theme-$it.json", now - (17 - it) * 10_000L, previousBytes) }
+        shareUnavailable = true
+        clickShare()
+        await("theme_package_error")
+        assertThat(choosers).isEmpty()
+        assertThat(directory.listFiles()).containsExactlyInAnyOrderElementsOf(recent)
+        recent.forEach { assertThat(it.readBytes()).isEqualTo(previousBytes) }
+
+        runBlocking { settings.setNowPlayingLayout(NowPlayingLayout.EXPANDED) }
+        val expected = ThemePackageCodec.encode(runBlocking { settings.exportThemePackage { context.getString(it.label) } })
+        shareUnavailable = false
+        val uri = sharePackage(1)
+        assertThat(checkNotNull(context.contentResolver.openInputStream(uri)).use { it.readBytes() }).isEqualTo(expected)
+        assertThat(decodeSharedPackage(uri).theme.layout).isEqualTo(NowPlayingLayout.EXPANDED)
+        assertThat(recent.first()).doesNotExist()
+        recent.drop(1).forEach { assertThat(it.readBytes()).isEqualTo(previousBytes) }
+        assertThat(directory.listFiles()).hasSize(16)
+        assertThat(settings.read().customTheme).isNull()
+    }
+
+    @Test
+    fun anUnencodableThemeShowsAnErrorWithoutLaunchingTheChooser() {
+        val unencodable = CustomTheme("X".repeat(81))
+        val saved = runBlocking { CustomThemesSettings(context).save(unencodable, select = true) }
+        assertThat(saved).isEqualTo(CustomThemeWrite.STORED)
+        clickShare()
+        await("theme_package_error")
+        assertThat(choosers).isEmpty()
+        assertThat(settings.read().customTheme).isEqualTo(unencodable)
+
+        runBlocking { settings.setTheme(ThemeMode.SYSTEM) }
+        assertThat(decodeSharedPackage(sharePackage(1)).theme.layout).isEqualTo(NowPlayingLayout.STANDARD)
+    }
+
+    @Test
+    fun sharePrunesExpiredAndExcessSnapshotsAndClearsUnfinishedFiles() = withIsolatedShareCache { directory ->
+        val now = System.currentTimeMillis()
+        val old = seedSnapshot(directory, "theme-expired.json", now - TimeUnit.DAYS.toMillis(2))
+        val unfinished = seedSnapshot(directory, "theme-interrupted.part", now)
+        val recent = (1..17).map { seedSnapshot(directory, "theme-$it.json", now - (18 - it) * 10_000L) }
+
+        val uri = sharePackage(1)
+        assertThat(decodeSharedPackage(uri).theme.layout).isEqualTo(NowPlayingLayout.STANDARD)
+        assertThat(old).doesNotExist()
+        assertThat(unfinished).doesNotExist()
+        assertThat(recent.take(2)).allSatisfy { assertThat(it).doesNotExist() }
+        assertThat(recent.drop(2)).allSatisfy { assertThat(it).isFile() }
+        assertThat(directory.listFiles()).hasSize(16)
+    }
+
+    private fun withIsolatedShareCache(test: (File) -> Unit) {
+        val directory = File(context.cacheDir, "shared-themes")
+        val backup = Files.createTempDirectory(context.cacheDir.toPath(), "theme-share-test").resolve(directory.name)
+        val hadCache = directory.exists()
+        if (hadCache) Files.move(directory.toPath(), backup)
+        try {
+            check(directory.mkdir())
+            test(directory)
+        } finally {
+            check(directory.deleteRecursively())
+            if (hadCache) Files.move(backup, directory.toPath())
+            Files.delete(backup.parent)
+        }
+    }
+
+    private fun seedSnapshot(directory: File, name: String, modified: Long, bytes: ByteArray = byteArrayOf()) = File(directory, name).apply {
+        writeBytes(bytes)
+        check(setLastModified(modified))
+    }
+
+    @Test
     fun thePackagePreviewUsesPanelTextEvenWhenAllThreeColorsMatch() {
         packageFile.writeText("""{"version":1,"name":"Matching colors","base":"graphite",
             "palette":{"accentRgb":0,"backgroundRgb":0,"surfaceRgb":0,"textRgb":65280,"automaticText":false}}""")
@@ -188,6 +341,46 @@ class ThemePackageScreenTest {
     }
 
     private fun importPackage() = compose.onNodeWithTag("theme_package_import").performScrollTo().performClick()
+
+    private fun clickShare() = compose.onNodeWithTag("theme_package_share").performScrollTo().performClick()
+
+    private fun sharePackage(count: Int): Uri {
+        clickShare()
+        return awaitSharedPackage(count)
+    }
+
+    private fun awaitSharedPackage(count: Int): Uri {
+        compose.waitUntil(5_000) { choosers.size >= count }
+        compose.waitUntilExactlyOneExists(hasTestTag("theme_package_share") and isEnabled(), timeoutMillis = 5_000)
+        assertThat(choosers).hasSize(count)
+        val chooser = choosers[count - 1]
+        assertThat(chooser.action).isEqualTo(Intent.ACTION_CHOOSER)
+        val send = checkNotNull(IntentCompat.getParcelableExtra(chooser, Intent.EXTRA_INTENT, Intent::class.java))
+        assertThat(send.action).isEqualTo(Intent.ACTION_SEND)
+        assertThat(send.type).isEqualTo("application/json")
+        val uri = checkNotNull(IntentCompat.getParcelableExtra(send, Intent.EXTRA_STREAM, Uri::class.java))
+        assertThat(uri.scheme).isEqualTo("content")
+        assertThat(context.contentResolver.getType(uri)).isEqualTo("application/json")
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)!!.use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("PiPlayer-theme.json")
+        }
+        for (intent in listOf(chooser, send)) {
+            val clip = checkNotNull(intent.clipData)
+            assertThat(clip.itemCount).isEqualTo(1)
+            assertThat(clip.getItemAt(0).uri).isEqualTo(uri)
+            val grantFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+            assertThat(intent.flags and grantFlags).isEqualTo(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        return uri
+    }
+
+    private fun decodeSharedPackage(uri: Uri): ThemePackageRead.Loaded {
+        val decoded = checkNotNull(context.contentResolver.openInputStream(uri)).use(ThemePackageCodec::decode)
+        assertThat(decoded).isInstanceOf(ThemePackageRead.Loaded::class.java)
+        return decoded as ThemePackageRead.Loaded
+    }
 
     private fun await(tag: String) = compose.waitUntilExactlyOneExists(hasTestTag(tag), timeoutMillis = 5_000)
 }

@@ -121,6 +121,16 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/crash_report_paths" />
         </provider>
+
+        <provider
+            android:name=".settings.ThemePackageShareProvider"
+            android:authorities="${applicationId}.theme-packages"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/theme_package_share_paths" />
+        </provider>
     </application>
 
 </manifest>

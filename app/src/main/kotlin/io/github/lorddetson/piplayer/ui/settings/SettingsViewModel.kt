@@ -1,6 +1,8 @@
 package io.github.lorddetson.piplayer.ui.settings
 
 import android.app.Application
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -36,6 +38,7 @@ import io.github.lorddetson.piplayer.settings.ThemeFontFiles
 import io.github.lorddetson.piplayer.settings.ThemeFontSelection
 import io.github.lorddetson.piplayer.settings.ThemePackageCodec
 import io.github.lorddetson.piplayer.settings.ThemePackageRead
+import io.github.lorddetson.piplayer.settings.ThemePackageShare
 import io.github.lorddetson.piplayer.settings.ThemeUndoResult
 import io.github.lorddetson.piplayer.settings.ThemeVariantSave
 import io.github.lorddetson.piplayer.settings.configuration.ConfigurationPreviewResult
@@ -60,6 +63,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -273,6 +277,43 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         }
         if (written) ThemePackageState.Notice(R.string.theme_package_exported, error = false)
         else ThemePackageState.Notice(R.string.theme_package_export_failed)
+    }
+
+    internal suspend fun shareThemePackage(
+        whenResumed: suspend (() -> Unit) -> Unit,
+        launchChooser: (Intent) -> Unit,
+    ) {
+        if (themePackage.value == ThemePackageState.Working) return
+        themePackage.value = ThemePackageState.Working
+        var prepared: ThemePackageShare.Prepared? = null
+        var launched = false
+        var result: ThemePackageState = ThemePackageState.Idle
+        try {
+            withContext(Dispatchers.IO) {
+                val application = getApplication<Application>()
+                val snapshot = appearance.exportThemePackage { application.getString(it.label) }
+                prepared = ThemePackageShare.prepare(application, ThemePackageCodec.encode(snapshot))
+            }
+            val share = checkNotNull(prepared)
+            whenResumed {
+                launchChooser(share.chooser)
+                launched = true
+            }
+        } catch (failure: Exception) {
+            when (failure) {
+                is IOException, is SecurityException, is IllegalArgumentException, is ActivityNotFoundException ->
+                    result = ThemePackageState.Notice(R.string.theme_package_share_failed)
+                else -> throw failure
+            }
+        } finally {
+            try {
+                prepared?.let { share ->
+                    withContext(NonCancellable + Dispatchers.IO) { ThemePackageShare.finish(share, launched) }
+                }
+            } finally {
+                themePackage.value = result
+            }
+        }
     }
 
     internal fun cancelThemePackagePreview() {

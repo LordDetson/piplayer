@@ -23,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -32,7 +33,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.withResumed
 import io.github.lorddetson.piplayer.R
 import io.github.lorddetson.piplayer.settings.ThemeFontSelection
 import io.github.lorddetson.piplayer.settings.CustomTheme
@@ -42,6 +45,7 @@ import io.github.lorddetson.piplayer.ui.labelResource
 import io.github.lorddetson.piplayer.ui.library.builtInTabsById
 import io.github.lorddetson.piplayer.ui.library.labelResource
 import io.github.lorddetson.piplayer.ui.theme.PiPlayerTheme
+import kotlinx.coroutines.launch
 
 internal sealed interface ThemePackageState {
     data object Idle : ThemePackageState
@@ -61,6 +65,9 @@ internal fun ThemePackageSettings(currentTheme: CustomTheme?, viewModel: Setting
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         uri?.let(viewModel::exportThemePackage)
     }
+    val sharer = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { }
+    val scope = rememberCoroutineScope()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val ready = state != ThemePackageState.Working
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
@@ -91,6 +98,18 @@ internal fun ThemePackageSettings(currentTheme: CustomTheme?, viewModel: Setting
             modifier = Modifier.testTag("theme_package_export"),
             enabled = ready,
         ) { Text(stringResource(R.string.theme_package_export)) }
+        TextButton(
+            onClick = {
+                scope.launch {
+                    viewModel.shareThemePackage(
+                        whenResumed = { launch -> lifecycle.withResumed { launch() } },
+                        launchChooser = { sharer.launch(it) },
+                    )
+                }
+            },
+            modifier = Modifier.testTag("theme_package_share"),
+            enabled = ready,
+        ) { Text(stringResource(R.string.theme_package_share)) }
         val visible = state as? ThemePackageState.Notice
         if (visible != null) {
             Text(

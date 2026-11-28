@@ -181,10 +181,13 @@ the system file picker and keeps a validated copy in app storage. A failed impor
 The theme saves its font and palette together and keeps its own Now Playing layout.
 These controls are tracked by PIM-97 and PIM-98.
 
-Both release builds use the same data package format for sharing themes and supported layouts (PIM-72). Export
-through the Android share sheet and import through the system file picker, including files downloaded from the
-forum. The package contains a versioned JSON model and supported, size-limited assets. It refers to app-defined
-components and bundled assets by known identifiers. Validate all entries and the model before preview or import,
+Both release builds use the same data package format for sharing themes and supported layouts (PIM-72). In
+Appearance, **Share theme package** sends a JSON attachment through the Android Sharesheet. **Export theme
+package** opens the system save dialog, and **Import theme package** opens the system file picker for local files,
+including files downloaded from the forum. The versioned JSON contains the theme model and supported, size-limited
+inline icons. The model refers to app-defined components and bundled assets by known identifiers. The standalone
+theme package carries no separate attachments or font selections. Font selections are part of full configuration
+export. Validate all entries and the model before preview or import,
 preserve the current appearance on rejection, and keep the previous appearance for undo after applying a package.
 A saved theme that can no longer be rendered falls back to the standard presentation.
 

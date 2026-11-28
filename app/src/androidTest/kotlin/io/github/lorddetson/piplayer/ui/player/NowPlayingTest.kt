@@ -4,10 +4,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
+import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -20,6 +22,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
@@ -37,6 +40,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.C
@@ -48,7 +52,9 @@ import io.github.lorddetson.piplayer.R
 import io.github.lorddetson.piplayer.TestFiles
 import io.github.lorddetson.piplayer.settings.NowPlayingLayout
 import io.github.lorddetson.piplayer.settings.AppearanceSettings
+import io.github.lorddetson.piplayer.settings.ThemeFontSelection
 import io.github.lorddetson.piplayer.settings.ThemeMode
+import io.github.lorddetson.piplayer.settings.ThemePalette
 import io.github.lorddetson.piplayer.settings.SettingsFiles
 import io.github.lorddetson.piplayer.settings.UiBuiltInGesture
 import io.github.lorddetson.piplayer.settings.UiCanvasBounds
@@ -363,23 +369,66 @@ class NowPlayingTest {
     }
 
     @Test
-    fun minimalLayoutKeepsMainControlsAndRevealsOtherActionsOnTheSameScreen() {
-        show(layout = NowPlayingLayout.MINIMAL, onOpenQueue = {})
+    fun minimalLayoutKeepsMainControlsAndRevealsOtherActionsOnTheSameScreen() =
+        withStockPlayerTheme(context, "now_playing_panel_", "ui_canvas_") {
+            val player = compose.runOnUiThread { TestPlayer(listOf(halo, other), playing = false) }
+            val accent = 0x177A75
+            compose.setContent {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
+                    Box(Modifier.size(width = 288.dp, height = 398.dp)) {
+                        PiPlayerTheme(
+                            palette = ThemePalette(accentRgb = accent, backgroundRgb = 0xEFF7F5),
+                            font = ThemeFontSelection.BuiltIn("ibm_plex_mono"),
+                        ) {
+                            NowPlaying(
+                                player, null, onClose = {}, onOpenQueue = {}, layout = NowPlayingLayout.MINIMAL,
+                                more = { close -> DropdownMenuItem(text = { Text("Track menu fixture") }, onClick = close) },
+                            )
+                        }
+                    }
+                }
+            }
 
-        compose.onNodeWithContentDescription(text(R.string.player_play)).assertIsDisplayed()
-        compose.onNodeWithTag(PlayerTags.SEEK_BAR).assertIsDisplayed()
-        compose.onNodeWithContentDescription(text(R.string.player_shuffle)).assertDoesNotExist()
-        compose.onNodeWithContentDescription(text(R.string.queue_open)).assertDoesNotExist()
+            val screen = compose.onNodeWithTag(PlayerTags.NOW_PLAYING)
+            val toggle = compose.onNodeWithTag("now-playing-show-controls")
+            val secondaryActions = listOf(
+                R.string.queue_open, R.string.page_menu, R.string.player_shuffle, R.string.player_repeat,
+                R.string.player_sleep_timer, R.string.player_stop_after_current,
+            ).map { hasContentDescription(text(it)) }
 
-        compose.onNodeWithTag("now-playing-show-controls").performClick()
+            toggle.assertTextEquals(text(R.string.player_show_controls))
+            secondaryActions.forEach { compose.onNode(it).assertDoesNotExist() }
 
-        compose.onNodeWithContentDescription(text(R.string.player_shuffle)).assertExists()
-        compose.onNodeWithContentDescription(text(R.string.queue_open)).assertExists()
-        compose.onNodeWithContentDescription(text(R.string.player_sleep_timer)).assertExists()
+            val titleLayouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(halo.title).performScrollTo().assertIsDisplayed().assert(isHeading())
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(titleLayouts) }
+            val title = titleLayouts.single()
+            assertThat(title.layoutInput.density.fontScale).isEqualTo(2f)
+            assertThat(title.layoutInput.style.fontFamily).isNotEqualTo(Typography().headlineSmall.fontFamily)
+            val firstAdvance = title.getHorizontalPosition(1, true) - title.getHorizontalPosition(0, true)
+            val secondAdvance = title.getHorizontalPosition(2, true) - title.getHorizontalPosition(1, true)
+            assertThat(kotlin.math.abs(firstAdvance - secondAdvance)).isLessThanOrEqualTo(1f)
 
-        compose.onNodeWithTag("now-playing-show-controls").performClick()
-        compose.onNodeWithContentDescription(text(R.string.player_shuffle)).assertDoesNotExist()
-    }
+            val artistLayouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText("Beyoncé").performScrollTo().assertIsDisplayed()
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(artistLayouts) }
+            assertThat(artistLayouts.single().layoutInput.style.color).isEqualTo(Color(0xFF000000 or accent.toLong()))
+            compose.onNodeWithTag(PlayerTags.SEEK_BAR).performScrollTo().assertIsDisplayed()
+            for (label in listOf(R.string.player_previous, R.string.player_play, R.string.player_next)) {
+                compose.onNodeWithContentDescription(text(label)).performScrollTo().assertIsDisplayed()
+            }
+
+            toggle.performScrollTo().performClick().assertTextEquals(text(R.string.player_hide_controls))
+            secondaryActions.forEach { action ->
+                screen.performScrollToNode(action)
+                compose.onNode(action).assertIsDisplayed().assertIsEnabled().assert(hasClickAction())
+            }
+
+            toggle.performScrollTo().performClick().assertTextEquals(text(R.string.player_show_controls))
+            secondaryActions.forEach { compose.onNode(it).assertDoesNotExist() }
+            screen.performScrollToNode(hasContentDescription(text(R.string.player_play)))
+            compose.onNodeWithContentDescription(text(R.string.player_play)).assertIsDisplayed()
+        }
 
     @Test
     fun expandedLayoutPutsCompactArtworkBesideTheTitleAndKeepsActionsInView() {

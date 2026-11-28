@@ -124,6 +124,7 @@
     <string name="theme_package_active">Current theme: %1$s</string>
     <string name="theme_package_import">Import theme package</string>
     <string name="theme_package_export">Export theme package</string>
+    <string name="theme_package_share">Share theme package</string>
     <string name="theme_package_preview">Preview theme package</string>
     <string name="theme_package_layout">Now playing layout: %1$s</string>
     <string name="theme_package_apply">Apply theme</string>
@@ -134,6 +135,7 @@
     <string name="theme_package_open_failed">Couldn’t open the theme package.</string>
     <string name="theme_package_exported">Theme package exported.</string>
     <string name="theme_package_export_failed">Couldn’t save the theme package.</string>
+    <string name="theme_package_share_failed">Couldn’t share the theme package.</string>
     <string name="theme_package_apply_failed">Couldn’t save the appearance settings.</string>
     <string name="theme_package_changed">The appearance settings have changed since the import.</string>
     <string name="settings_theme">Theme</string>
