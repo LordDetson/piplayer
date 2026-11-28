@@ -31,9 +31,13 @@ import io.github.lorddetson.piplayer.settings.TagWritingSettings
 import io.github.lorddetson.piplayer.settings.ThemeMode
 import io.github.lorddetson.piplayer.settings.ThemeApplyResult
 import io.github.lorddetson.piplayer.settings.ThemeApplyUndo
+import io.github.lorddetson.piplayer.settings.ThemeFontFileImport
+import io.github.lorddetson.piplayer.settings.ThemeFontFiles
+import io.github.lorddetson.piplayer.settings.ThemeFontSelection
 import io.github.lorddetson.piplayer.settings.ThemePackageCodec
 import io.github.lorddetson.piplayer.settings.ThemePackageRead
 import io.github.lorddetson.piplayer.settings.ThemeUndoResult
+import io.github.lorddetson.piplayer.settings.ThemeVariantSave
 import io.github.lorddetson.piplayer.settings.configuration.ConfigurationPreviewResult
 import io.github.lorddetson.piplayer.settings.configuration.ConfigurationStore
 import io.github.lorddetson.piplayer.settings.configuration.ConfigurationTooLargeException
@@ -55,6 +59,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -110,6 +115,116 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     val appearanceChoice: StateFlow<Appearance> =
         appearance.appearance.stateIn(viewModelScope, SharingStarted.Eagerly, appearance.read())
+
+    private val themeFontFiles = ThemeFontFiles(application)
+    private val themeEditor = MutableStateFlow<ThemeEditorDraft?>(null)
+    private var themeFontRead: Job? = null
+    internal val themeEditorDraft: StateFlow<ThemeEditorDraft?> = themeEditor
+
+    internal fun openThemeEditor() {
+        if (themeEditor.value == null) themeEditor.value = ThemeEditorDraft(appearanceChoice.value)
+    }
+
+    internal fun dismissThemeEditor() {
+        val draft = themeEditor.value ?: return
+        if (draft.saving) return
+        themeEditor.value = null
+        themeFontRead?.cancel()
+        themeFontRead = null
+        discardDraftFont(draft.ownedFontFile)
+    }
+
+    internal fun nameTheme(name: String) = editTheme { it.copy(name = name) }
+
+    internal fun setThemeColor(role: ThemeColorRole, input: String?) = editTheme { draft ->
+        draft.copy(colors = draft.colors + (role to draft.colors.getValue(role).edit(input)))
+    }
+
+    internal fun setThemeAutomaticText(enabled: Boolean) = editTheme { it.copy(automaticText = enabled) }
+
+    private fun editTheme(change: (ThemeEditorDraft) -> ThemeEditorDraft) {
+        val draft = themeEditor.value?.takeUnless(ThemeEditorDraft::saving) ?: return
+        themeEditor.value = change(draft).copy(saveError = null)
+    }
+
+    internal fun selectThemeFont(font: ThemeFontSelection) {
+        val draft = themeEditor.value ?: return
+        if (draft.saving || draft.fontOperation != null || draft.font == font || font is ThemeFontSelection.Imported) return
+        themeEditor.value = draft.copy(font = font, ownedFontFile = null, fontError = null, saveError = null)
+        discardDraftFont(draft.ownedFontFile)
+    }
+
+    internal fun beginThemeFontImport(identity: Any): Boolean {
+        val draft = themeEditor.value ?: return false
+        if (draft.identity !== identity || draft.saving || draft.fontOperation != null) return false
+        themeEditor.value = draft.copy(fontOperation = ThemeFontOperation.PICKING, fontError = null)
+        return true
+    }
+
+    internal fun themeFontPickerUnavailable(identity: Any) {
+        val draft = currentFontOperation(identity, ThemeFontOperation.PICKING) ?: return
+        themeEditor.value = draft.copy(fontOperation = null, fontError = R.string.theme_font_unreadable)
+    }
+
+    internal fun finishThemeFontImport(identity: Any, uri: Uri?) {
+        val draft = currentFontOperation(identity, ThemeFontOperation.PICKING) ?: return
+        if (uri == null) {
+            themeEditor.value = draft.copy(fontOperation = null)
+            return
+        }
+        themeEditor.value = draft.copy(fontOperation = ThemeFontOperation.COPYING)
+        themeFontRead = viewModelScope.launch {
+            val result = themeFontFiles.import(uri)
+            val current = currentFontOperation(identity, ThemeFontOperation.COPYING)
+            if (result is ThemeFontFileImport.Saved) {
+                if (current == null) {
+                    discardDraftFont(result.font.fileName)
+                    return@launch
+                }
+                themeEditor.value = current.copy(
+                    font = result.font, ownedFontFile = result.font.fileName, fontOperation = null, saveError = null,
+                )
+                discardDraftFont(current.ownedFontFile)
+            } else if (current != null) {
+                val error = when (result) {
+                    ThemeFontFileImport.InvalidFont -> R.string.theme_font_invalid
+                    ThemeFontFileImport.TooLarge -> R.string.theme_font_too_large
+                    else -> R.string.theme_font_unreadable
+                }
+                themeEditor.value = current.copy(fontOperation = null, fontError = error)
+            }
+        }
+    }
+
+    private fun currentFontOperation(identity: Any, operation: ThemeFontOperation): ThemeEditorDraft? =
+        themeEditor.value?.takeIf { it.identity === identity && it.fontOperation == operation }
+
+    internal fun saveThemeEditor() {
+        val draft = themeEditor.value?.takeIf(ThemeEditorDraft::canSave) ?: return
+        themeEditor.value = draft.copy(saving = true, saveError = null)
+        val theme = CustomTheme(draft.name, draft.source.theme, draft.palette, draft.font)
+        // An accepted write owns the file even if Settings was removed while DataStore was committing.
+        themeEditorWrites.launch {
+            val result = appearance.saveThemeVariant(draft.source, theme)
+            if (result == ThemeVariantSave.SAVED) draft.ownedFontFile?.let { themeFontFiles.adopt(it) }
+            val current = themeEditor.value
+            if (current == null || current.identity !== draft.identity) {
+                if (result != ThemeVariantSave.SAVED) draft.ownedFontFile?.let { themeFontFiles.discard(it) }
+                return@launch
+            }
+            if (result == ThemeVariantSave.SAVED) {
+                themeEditor.value = null
+            } else {
+                val error = if (result == ThemeVariantSave.SOURCE_CHANGED) R.string.theme_editor_source_changed
+                    else R.string.theme_editor_save_failed
+                themeEditor.value = current.copy(saving = false, saveError = error)
+            }
+        }
+    }
+
+    private fun discardDraftFont(fileName: String?) {
+        if (fileName != null) themeEditorWrites.launch { themeFontFiles.discard(fileName) }
+    }
 
     private val themeDocuments = application.contentResolver
     private val themePackage = MutableStateFlow<ThemePackageState>(ThemePackageState.Idle)
@@ -370,6 +485,11 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     override fun onCleared() {
         stagedConfigurationExport = null
+        val draft = themeEditor.value
+        themeEditor.value = null
+        themeFontRead?.cancel()
+        themeFontRead = null
+        if (draft?.saving == false) discardDraftFont(draft.ownedFontFile)
         super.onCleared()
     }
 
@@ -501,6 +621,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
         /** Immediate: a turn-off closes the gate within the tap that asked for it. */
         val consentWrites = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val themeEditorWrites = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
         val ProviderStatus.shown: ProviderState
             get() = when (this) {

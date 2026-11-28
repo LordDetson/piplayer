@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="theme_editor_title">Edit theme</string>
+    <string name="theme_editor_summary">Preview colors and fonts, then save a new theme.</string>
+    <string name="theme_editor_name">Theme name</string>
+    <string name="theme_editor_save">Save theme</string>
+    <string name="theme_editor_invalid_name">Enter a name up to 80 characters without control characters.</string>
+    <string name="theme_editor_accent">Accent</string>
+    <string name="theme_editor_background">Background</string>
+    <string name="theme_editor_surface">Panel</string>
+    <string name="theme_editor_text">Text color</string>
+    <string name="theme_editor_automatic_text">Automatic text colors</string>
+    <string name="theme_editor_inherit">Inherit</string>
+    <string name="theme_editor_inherit_role">Inherit %1$s from the theme</string>
+    <string name="theme_editor_choose_swatch">%1$s color %2$s</string>
+    <string name="theme_editor_invalid_hex">Enter six hexadecimal digits, for example #395983.</string>
+    <string name="theme_editor_low_contrast">Low text contrast. Change the text color or use automatic text colors.</string>
+    <string name="theme_editor_source_changed">The active theme changed while you were editing. Close and reopen the editor.</string>
+    <string name="theme_editor_save_failed">Couldn’t save the theme.</string>
+</resources>

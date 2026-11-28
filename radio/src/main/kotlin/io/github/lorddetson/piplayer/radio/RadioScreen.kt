@@ -140,6 +140,7 @@ internal fun RadioScreen(
     val canWrite = savedStations != null && !savedReadFailed && !writing
     Scaffold(
         modifier = Modifier.fillMaxSize().imePadding().testTag("radio-screen"),
+        contentColor = MaterialTheme.colorScheme.onBackground,
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.radio_title)) },

@@ -38,6 +38,8 @@ internal data class ThemeApplyUndo(
 
 internal enum class ThemeUndoResult { RESTORED, STALE, WRITE_FAILED }
 
+internal enum class ThemeVariantSave { SAVED, SOURCE_CHANGED, INVALID_THEME, WRITE_FAILED }
+
 /** The Appearance settings in the `settings` file (docs/library.md §3.6). */
 class AppearanceSettings internal constructor(private val file: DataStore<Preferences>) {
     constructor(context: Context) : this(SettingsFiles.settings(context))
@@ -98,24 +100,58 @@ class AppearanceSettings internal constructor(private val file: DataStore<Prefer
         return update(ThemeApplyResult.WriteFailed) { preferences ->
             val previous = appearanceOf(preferences)
             val importedPanel = panel ?: LibraryTabsSettings.panelOf(preferences).layout
-            val importedPlayer = player ?: nowPlayingPanels.stateOf(preferences).panel
-            val importedMiniPlayer = miniPlayer ?: miniPlayerPanels.stateOf(preferences).panel
-            val importedNavigation = navigation ?: bottomNavigationLayouts.stateOf(preferences).panel
             val importedCanvases = canvases ?: UiCanvasSettings.layoutsOf(preferences).copy(gestures = UiGestureProfile())
             if (ThemePackageCodec.hidesLibraryGestureReplacement(importedCanvases, importedPanel)) {
                 return@update ThemeApplyResult.InvalidTheme
             }
-            if (!CustomThemesSettings.storeTheme(preferences, theme, select = true, replaceExisting = false)) {
+            if (!storeThemeWithLayout(
+                preferences, theme, layout ?: previous.nowPlayingLayout, importedCanvases,
+                panel = importedPanel,
+                player = player ?: nowPlayingPanels.stateOf(preferences).panel,
+                miniPlayer = miniPlayer ?: miniPlayerPanels.stateOf(preferences).panel,
+                navigation = navigation ?: bottomNavigationLayouts.stateOf(preferences).panel,
+            )) {
                 return@update ThemeApplyResult.InvalidTheme
             }
-            LibraryTabsSettings.storePanel(preferences, theme.id, importedPanel)
-            nowPlayingPanels.storePanel(preferences, theme.id, importedPlayer)
-            miniPlayerPanels.storePanel(preferences, theme.id, importedMiniPlayer)
-            bottomNavigationLayouts.storePanel(preferences, theme.id, importedNavigation)
-            UiCanvasSettings.store(preferences, theme.id, importedCanvases)
-            preferences[themeLayoutKey(theme.id)] = (layout ?: previous.nowPlayingLayout).stored
             ThemeApplyResult.Applied(ThemeApplyUndo(previous.customTheme?.id, theme.id))
         }
+    }
+
+    /** Saves a palette and font as a separate theme with the active source's effective layout. */
+    internal suspend fun saveThemeVariant(source: Appearance, theme: CustomTheme): ThemeVariantSave {
+        if (theme.base != source.theme || !ThemePackageCodec.validName(theme.name) || !CustomThemesSettings.isValid(theme)) {
+            return ThemeVariantSave.INVALID_THEME
+        }
+        return update(ThemeVariantSave.WRITE_FAILED) { preferences ->
+            val active = appearanceOf(preferences)
+            if (active.theme != source.theme || active.customTheme != source.customTheme) {
+                return@update ThemeVariantSave.SOURCE_CHANGED
+            }
+            val stored = storeThemeWithLayout(
+                preferences, theme, active.nowPlayingLayout, UiCanvasSettings.layoutsOf(preferences),
+            )
+            if (stored) ThemeVariantSave.SAVED else ThemeVariantSave.INVALID_THEME
+        }
+    }
+
+    private fun storeThemeWithLayout(
+        preferences: MutablePreferences,
+        theme: CustomTheme,
+        layout: NowPlayingLayout,
+        canvases: UiThemeCanvases,
+        panel: LibraryPanelLayout = LibraryTabsSettings.panelOf(preferences).layout,
+        player: NowPlayingPanel = nowPlayingPanels.stateOf(preferences).panel,
+        miniPlayer: MiniPlayerPanel = miniPlayerPanels.stateOf(preferences).panel,
+        navigation: BottomNavigationLayout = bottomNavigationLayouts.stateOf(preferences).panel,
+    ): Boolean {
+        if (!CustomThemesSettings.storeTheme(preferences, theme, select = true, replaceExisting = false)) return false
+        LibraryTabsSettings.storePanel(preferences, theme.id, panel)
+        nowPlayingPanels.storePanel(preferences, theme.id, player)
+        miniPlayerPanels.storePanel(preferences, theme.id, miniPlayer)
+        bottomNavigationLayouts.storePanel(preferences, theme.id, navigation)
+        UiCanvasSettings.store(preferences, theme.id, canvases)
+        preferences[themeLayoutKey(theme.id)] = layout.stored
+        return true
     }
 
     internal suspend fun undoCustomTheme(undo: ThemeApplyUndo): ThemeUndoResult =

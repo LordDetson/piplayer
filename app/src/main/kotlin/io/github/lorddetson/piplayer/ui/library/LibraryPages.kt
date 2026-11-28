@@ -80,6 +80,7 @@ internal fun PageScaffold(
     content: @Composable (Modifier) -> Unit,
 ) {
     Scaffold(
+        contentColor = MaterialTheme.colorScheme.onBackground,
         topBar = {
             val selected = selection?.selection?.collectAsStateWithLifecycle()?.value
             if (selection != null && selected != null) {

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="theme_font">Шрифт</string>
+    <string name="theme_font_system">Системный шрифт</string>
+    <string name="theme_font_import">Импортировать шрифт</string>
+    <string name="theme_font_imported_default">Импортированный шрифт</string>
+    <string name="theme_font_invalid">Выберите корректный файл шрифта TTF или OTF.</string>
+    <string name="theme_font_too_large">Размер файла шрифта превышает 32 МиБ.</string>
+    <string name="theme_font_unreadable">Не удалось открыть файл шрифта.</string>
+</resources>

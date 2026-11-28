@@ -76,13 +76,9 @@ internal fun IdentificationSection(
     onTurnOff: () -> Unit,
     onProtect: (ProtectedField, Boolean) -> Unit,
 ) {
-    Text(
-        text = stringResource(R.string.identification_settings_section),
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier
-            .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 8.dp)
-            .semantics { heading() },
+    SectionTitle(
+        stringResource(R.string.identification_settings_section),
+        modifier = Modifier.semantics { heading() },
     )
     var disclosing by rememberSaveable { mutableStateOf(false) }
     // The last answer shows until the gate changes or the answers have ended, so that a second tap before the first is
@@ -112,7 +108,7 @@ internal fun IdentificationSection(
             Text(
                 stringResource(R.string.identification_online_lookups_summary),
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = MaterialTheme.colorScheme.onBackground,
             )
         }
         Switch(checked = shown, onCheckedChange = null, modifier = Modifier.padding(start = 16.dp))
@@ -166,7 +162,7 @@ private fun ProviderStatusLine(name: String, state: ProviderState) {
     Text(
         text,
         style = MaterialTheme.typography.bodyMedium,
-        color = if (state == ProviderState.Ready) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+        color = if (state == ProviderState.Ready) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.error,
         modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
     )
 }
@@ -187,7 +183,7 @@ private fun ProtectedFieldsChoice(protected: Set<ProtectedField>, onProtect: (Pr
             .padding(horizontal = 24.dp, vertical = 12.dp),
     ) {
         Text(stringResource(R.string.identification_protected_fields), style = MaterialTheme.typography.bodyLarge)
-        Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onBackground)
     }
     if (!choosing) return
     // As with the switch: the last taps show until the stored list changes.

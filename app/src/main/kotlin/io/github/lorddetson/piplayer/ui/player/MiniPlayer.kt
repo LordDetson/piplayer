@@ -178,6 +178,7 @@ fun MiniPlayer(
     Surface(
         modifier = modifier.fillMaxWidth().testTag(PlayerTags.MINI_PLAYER),
         color = MaterialTheme.colorScheme.surfaceContainer,
+        contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Column(if (bottomInset) Modifier.windowInsetsPadding(barInsets) else Modifier) {
             EditableUiPanel(

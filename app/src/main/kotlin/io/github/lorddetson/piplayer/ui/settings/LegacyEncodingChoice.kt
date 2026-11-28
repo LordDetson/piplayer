@@ -52,7 +52,6 @@ internal fun LegacyEncodingChoice(
         Text(
             if (followsLibrary) stringResource(R.string.settings_legacy_encoding_follow_library) else legacyEncodingLabel(selected),
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
     if (!choosing) return

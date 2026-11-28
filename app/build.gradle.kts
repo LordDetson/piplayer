@@ -109,6 +109,9 @@ val nativeLibraries = listOf(
         // MPL 2.0 §3.2(a): where the Source Code Form of the processed list is, then the licence.
         listOf("licenses/publicsuffix-source.txt", "licenses/publicsuffix-MPL-2.0.txt"),
     ),
+    NativeLibrary("Inter", "4.001", "SIL Open Font License 1.1", listOf("licenses/inter-OFL.txt")),
+    NativeLibrary("PT Serif", "1.000W OFL", "SIL Open Font License 1.1", listOf("licenses/pt-serif-OFL.txt")),
+    NativeLibrary("IBM Plex Mono", "2.3", "SIL Open Font License 1.1", listOf("licenses/ibm-plex-mono-OFL.txt")),
 )
 
 // The copyright notices of the runtime modules whose licence text asks for "the above copyright notice", taken from the

@@ -12,6 +12,7 @@ import androidx.navigation3.runtime.rememberNavBackStack
 import io.github.lorddetson.piplayer.settings.Appearance
 import io.github.lorddetson.piplayer.settings.AppearanceSettings
 import io.github.lorddetson.piplayer.settings.AppLanguageSettings
+import io.github.lorddetson.piplayer.settings.ThemeFontSelection
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
@@ -53,7 +54,11 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(appearance.theme) {
                 ThemeWindow.follow(this@MainActivity, appearance.theme, initialAppearance.theme)
             }
-            PiPlayerTheme(mode = appearance.theme, palette = appearance.customTheme?.palette) {
+            PiPlayerTheme(
+                mode = appearance.theme,
+                palette = appearance.customTheme?.palette,
+                font = appearance.customTheme?.font ?: ThemeFontSelection.System,
+            ) {
                 // Test tags double as resource IDs, so that the checks of the release build find elements by them
                 // (docs/library.md §2.2).
                 Box(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {

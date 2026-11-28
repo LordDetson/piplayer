@@ -22,6 +22,7 @@ import io.github.lorddetson.piplayer.settings.DataStoreOnlineGate
 import io.github.lorddetson.piplayer.settings.AppLanguageSettings
 import io.github.lorddetson.piplayer.settings.IdentificationSettings
 import io.github.lorddetson.piplayer.settings.SettingsFiles
+import io.github.lorddetson.piplayer.settings.ThemeFontFiles
 import io.github.lorddetson.piplayer.settings.configuration.ConfigurationStore
 import io.github.lorddetson.piplayer.tagging.write.BatchTagWriter
 import io.github.lorddetson.piplayer.userdata.TagWriteJournal
@@ -31,6 +32,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -116,6 +118,7 @@ class PiPlayerApplication : Application() {
         // and disk reads.
         if (ProcessRole.current(this) == ProcessRole.MAIN) {
             runBlocking(Dispatchers.IO) { ConfigurationStore(this@PiPlayerApplication).recover() }
+            CoroutineScope(Dispatchers.IO).launch { ThemeFontFiles(this@PiPlayerApplication).recoverDrafts() }
             AppLanguageSettings.migrateLegacy(this)
             refreshLegacyLanguageResources()
             thread(name = "crash-reports", priority = Thread.MIN_PRIORITY) { crashReports.refresh() }

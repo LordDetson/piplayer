@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="theme_font">Font</string>
+    <string name="theme_font_system">System font</string>
+    <string name="theme_font_inter" translatable="false">Inter</string>
+    <string name="theme_font_pt_serif" translatable="false">PT Serif</string>
+    <string name="theme_font_ibm_plex_mono" translatable="false">IBM Plex Mono</string>
+    <string name="theme_font_import">Import font file</string>
+    <string name="theme_font_imported_default">Imported font</string>
+    <string name="theme_font_invalid">Choose a valid TTF or OTF font file.</string>
+    <string name="theme_font_too_large">The font file is larger than 32 MiB.</string>
+    <string name="theme_font_unreadable">Could not open the font file.</string>
+    <string name="theme_font_specimen" translatable="false">The quick brown fox jumps over the lazy dog.\nЁлка, джаз и ещё немного музыки.</string>
+</resources>

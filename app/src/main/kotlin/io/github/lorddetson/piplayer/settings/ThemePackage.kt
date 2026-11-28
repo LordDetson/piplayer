@@ -146,7 +146,7 @@ internal object ThemePackageCodec {
         }
     }
 
-    private fun validName(name: String): Boolean = name.length <= MAX_NAME_LENGTH && name.isNotBlank() &&
+    internal fun validName(name: String): Boolean = name.length <= MAX_NAME_LENGTH && name.isNotBlank() &&
         name.none(Char::isISOControl) && Charsets.UTF_8.newEncoder().canEncode(name)
 
     /** The workspace can hide a whole library strip before its gestures are mounted. */

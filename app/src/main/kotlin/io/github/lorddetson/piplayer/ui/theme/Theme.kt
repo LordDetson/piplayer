@@ -9,14 +9,16 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
+import io.github.lorddetson.piplayer.settings.ThemeFontSelection
 import io.github.lorddetson.piplayer.settings.ThemeMode
 import io.github.lorddetson.piplayer.settings.ThemePalette
 
-/** Applies the appearance setting to the Material 3 colors. */
+/** Applies the appearance settings to the Material 3 colors and typography. */
 @Composable
 fun PiPlayerTheme(
     mode: ThemeMode = ThemeMode.SYSTEM,
     palette: ThemePalette? = null,
+    font: ThemeFontSelection? = null,
     content: @Composable () -> Unit,
 ) {
     val darkTheme = mode.isDark(isSystemInDarkTheme())
@@ -28,5 +30,9 @@ fun PiPlayerTheme(
         darkTheme -> darkColorScheme()
         else -> lightColorScheme()
     }
-    MaterialTheme(colorScheme = palette?.applyTo(colorScheme) ?: colorScheme, content = content)
+    MaterialTheme(
+        colorScheme = palette?.applyTo(colorScheme) ?: colorScheme,
+        typography = if (font == null) MaterialTheme.typography else themeTypography(font),
+        content = content,
+    )
 }

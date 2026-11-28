@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="theme_editor_title">Редактор темы</string>
+    <string name="theme_editor_summary">Настройте цвета и шрифт и сохраните новую тему.</string>
+    <string name="theme_editor_name">Название темы</string>
+    <string name="theme_editor_save">Сохранить тему</string>
+    <string name="theme_editor_invalid_name">Введите название до 80 символов без управляющих знаков.</string>
+    <string name="theme_editor_accent">Акцент</string>
+    <string name="theme_editor_background">Фон</string>
+    <string name="theme_editor_surface">Панель</string>
+    <string name="theme_editor_text">Цвет текста</string>
+    <string name="theme_editor_automatic_text">Автоматические цвета текста</string>
+    <string name="theme_editor_inherit">Как в теме</string>
+    <string name="theme_editor_inherit_role">%1$s как в теме</string>
+    <string name="theme_editor_choose_swatch">%1$s, цвет %2$s</string>
+    <string name="theme_editor_invalid_hex">Введите шесть шестнадцатеричных знаков, например #395983.</string>
+    <string name="theme_editor_low_contrast">Низкий контраст текста. Измените его цвет или включите автоматический подбор.</string>
+    <string name="theme_editor_source_changed">Активная тема изменилась. Закройте редактор и откройте его снова.</string>
+    <string name="theme_editor_save_failed">Не удалось сохранить тему.</string>
+</resources>

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
@@ -77,6 +78,7 @@ internal fun LibraryWorkspace(
             val owner = LocalStockUiSlots.current
             val edit = LocalLibraryWorkspaceEntry.current
             Scaffold(
+                contentColor = MaterialTheme.colorScheme.onBackground,
                 topBar = {
                     if (needsRecovery && edit != null) Column {
                         header(owner)

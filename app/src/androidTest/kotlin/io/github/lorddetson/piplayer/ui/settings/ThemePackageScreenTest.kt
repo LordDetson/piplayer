@@ -8,12 +8,18 @@ import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.lorddetson.piplayer.TestFiles
@@ -165,6 +171,20 @@ class ThemePackageScreenTest {
         await("theme_package_error")
         assertThat(settings.read().theme).isEqualTo(ThemeMode.SYSTEM)
         assertThat(settings.read().customTheme).isNull()
+    }
+
+    @Test
+    fun thePackagePreviewUsesPanelTextEvenWhenAllThreeColorsMatch() {
+        packageFile.writeText("""{"version":1,"name":"Matching colors","base":"graphite",
+            "palette":{"accentRgb":0,"backgroundRgb":0,"surfaceRgb":0,"textRgb":65280,"automaticText":false}}""")
+        importPackage()
+        await("theme_package_preview")
+        val label = context.getString(ThemeMode.GRAPHITE.label)
+        val results = mutableListOf<TextLayoutResult>()
+        compose.onNode(hasText(label) and hasAnyAncestor(hasTestTag("theme_package_preview")))
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+        assertThat(results.single().layoutInput.style.color).isEqualTo(Color(0xFF00FF00))
+        compose.onNodeWithTag("theme_package_cancel").performClick()
     }
 
     private fun importPackage() = compose.onNodeWithTag("theme_package_import").performScrollTo().performClick()

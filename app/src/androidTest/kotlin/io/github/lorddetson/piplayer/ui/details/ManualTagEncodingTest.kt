@@ -4,6 +4,7 @@ import android.content.ContentUris
 import android.content.ContentValues
 import android.provider.MediaStore
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextContains
@@ -17,6 +18,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.lorddetson.piplayer.R
 import io.github.lorddetson.piplayer.TestFiles
@@ -27,6 +29,7 @@ import io.github.lorddetson.piplayer.library.identity.Hex
 import io.github.lorddetson.piplayer.library.tagpass.DurationSource
 import io.github.lorddetson.piplayer.library.values.LegacyEncodings
 import io.github.lorddetson.piplayer.settings.LibrarySettings
+import io.github.lorddetson.piplayer.settings.ThemePalette
 import io.github.lorddetson.piplayer.tagging.TagTarget
 import io.github.lorddetson.piplayer.tagging.Tagger
 import io.github.lorddetson.piplayer.tagging.TaggerResult
@@ -59,10 +62,21 @@ class ManualTagEncodingTest {
         try {
             settings.setLegacyEncoding(koi8)
             withTrack("tagging/legacy-id3v1.mp3") { id, checkBytes ->
-                compose.setContent { PiPlayerTheme { ManualTagEditorScreen(id, onBack = {}) } }
+                val palette = ThemePalette(
+                    accentRgb = 0, backgroundRgb = 0, surfaceRgb = 0xFFFFFF,
+                    textRgb = 0x00FF00, automaticText = false,
+                )
+                compose.setContent { PiPlayerTheme(palette = palette) { ManualTagEditorScreen(id, onBack = {}) } }
                 compose.waitUntilExactlyOneExists(hasTestTag("manual-tag-TITLE"), timeoutMillis = 10_000)
                 val label = app.getString(R.string.settings_legacy_encoding)
                 compose.waitUntilExactlyOneExists(hasText(label), timeoutMillis = 5_000)
+                val summary = app.getString(R.string.settings_legacy_encoding_follow_library)
+                for (text in listOf(label, summary)) {
+                    val results = mutableListOf<TextLayoutResult>()
+                    compose.onNodeWithText(text, useUnmergedTree = true)
+                        .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+                    assertThat(results.single().layoutInput.style.color).isEqualTo(Color(0xFF00FF00))
+                }
                 compose.onNodeWithText(label).performClick()
                 compose.onNodeWithText(app.getString(R.string.legacy_script_cyrillic, "Windows-1251")).performClick()
                 compose.waitUntilAtLeastOneExists(hasTestTag("manual-tag-TITLE") and hasText("Кино"), timeoutMillis = 10_000)

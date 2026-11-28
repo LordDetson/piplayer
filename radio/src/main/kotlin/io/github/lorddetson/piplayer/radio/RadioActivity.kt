@@ -19,6 +19,7 @@ import io.github.lorddetson.piplayer.playback.RadioPlayback
 import io.github.lorddetson.piplayer.settings.AppLanguageSettings
 import io.github.lorddetson.piplayer.settings.Appearance
 import io.github.lorddetson.piplayer.settings.AppearanceSettings
+import io.github.lorddetson.piplayer.settings.ThemeFontSelection
 import io.github.lorddetson.piplayer.ui.theme.PiPlayerTheme
 import io.github.lorddetson.piplayer.ui.theme.ThemeWindow
 
@@ -47,7 +48,11 @@ class RadioActivity : ComponentActivity() {
             LaunchedEffect(appearance.theme) {
                 ThemeWindow.follow(this@RadioActivity, appearance.theme, initialAppearance.theme)
             }
-            PiPlayerTheme(appearance.theme, appearance.customTheme?.palette) {
+            PiPlayerTheme(
+                mode = appearance.theme,
+                palette = appearance.customTheme?.palette,
+                font = appearance.customTheme?.font ?: ThemeFontSelection.System,
+            ) {
                 Box(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
                     RadioScreen(
                         directory = directory,

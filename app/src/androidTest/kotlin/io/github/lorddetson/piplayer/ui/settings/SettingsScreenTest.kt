@@ -3,8 +3,10 @@ package io.github.lorddetson.piplayer.ui.settings
 import android.app.LocaleManager
 import android.os.Build
 import android.os.LocaleList
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
@@ -21,6 +23,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -31,9 +35,14 @@ import io.github.lorddetson.piplayer.TestFiles
 import io.github.lorddetson.piplayer.playback.SongSourceRule
 import io.github.lorddetson.piplayer.settings.AppLanguageSettings
 import io.github.lorddetson.piplayer.settings.AppearanceSettings
+import io.github.lorddetson.piplayer.settings.CustomTheme
+import io.github.lorddetson.piplayer.settings.CustomThemesSettings
+import io.github.lorddetson.piplayer.settings.IdentificationSettings
+import io.github.lorddetson.piplayer.settings.LibrarySettings
 import io.github.lorddetson.piplayer.settings.NowPlayingLayout
 import io.github.lorddetson.piplayer.settings.SettingsFiles
 import io.github.lorddetson.piplayer.settings.ThemeMode
+import io.github.lorddetson.piplayer.settings.ThemePalette
 import io.github.lorddetson.piplayer.ui.GrantAudioPermission
 import io.github.lorddetson.piplayer.ui.songs.SongsTags
 import io.github.lorddetson.piplayer.ui.theme.ThemeWindow
@@ -79,6 +88,47 @@ class SettingsScreenTest {
     @get:Rule
     val rules: RuleChain = RuleChain.outerRule(GrantAudioPermission).around(SystemNight(false)).around(ThemeRule(ThemeMode.SYSTEM))
         .around(songs).around(compose)
+
+    @Test
+    fun settingsTextStaysReadableOnTheBackgroundWhenPanelAndAccentColorsDiffer() {
+        val file = SettingsFiles.settings(context)
+        val themes = CustomThemesSettings.THEMES
+        val encoding = LibrarySettings.LEGACY_ENCODING
+        val protected = IdentificationSettings.PROTECTED_FIELDS
+        val before = runBlocking { file.data.first() }
+        val palette = ThemePalette(accentRgb = 0, backgroundRgb = 0, surfaceRgb = 0xFFFFFF)
+        try {
+            runBlocking {
+                SettingsFiles.edit(file) { preferences ->
+                    preferences.remove(encoding)
+                    preferences.remove(protected)
+                }
+                CustomThemesSettings(file).save(CustomTheme("Contrast test", ThemeMode.LIGHT, palette), select = true)
+            }
+            openSettings()
+            val labels = listOf(
+                R.string.settings_library, R.string.settings_library_folders_summary, R.string.settings_show_system_sounds_summary,
+                R.string.settings_legacy_encoding_automatic, R.string.identification_settings_section,
+                R.string.identification_online_lookups_summary, R.string.identification_protected_fields_none,
+            ).map(::text) + context.getString(R.string.identification_status_ready, text(R.string.identification_name_musicbrainz))
+            val rendered = labels.associateWith { label ->
+                val layouts = mutableListOf<TextLayoutResult>()
+                compose.onNodeWithText(label, useUnmergedTree = true).performScrollTo()
+                    .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+                layouts.single().layoutInput.style.color
+            }
+            assertThat(rendered).isEqualTo(labels.associateWith { Color.White })
+        } finally {
+            runBlocking {
+                SettingsFiles.edit(file) { preferences ->
+                    before[themes]?.let { preferences[themes] = it } ?: preferences.remove(themes)
+                    before[encoding]?.let { preferences[encoding] = it } ?: preferences.remove(encoding)
+                    before[protected]?.let { preferences[protected] = it } ?: preferences.remove(protected)
+                    preferences.remove(CustomThemesSettings.SELECTED)
+                }
+            }
+        }
+    }
 
     /** The mean brightness of the whole screen, from 0 (black) to 1 (white). */
     private fun brightness(): Double {

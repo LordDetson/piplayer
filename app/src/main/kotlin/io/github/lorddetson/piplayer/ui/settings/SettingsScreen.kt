@@ -60,6 +60,7 @@ import io.github.lorddetson.piplayer.settings.NowPlayingLayout
 import io.github.lorddetson.piplayer.settings.ThemeMode
 import io.github.lorddetson.piplayer.tagging.write.TagCoverPreset
 import io.github.lorddetson.piplayer.ui.theme.builtInColorScheme
+import io.github.lorddetson.piplayer.ui.theme.paletteContrast
 
 internal object SettingsTags {
     const val CONTENT = "settings_content"
@@ -88,13 +89,20 @@ fun SettingsScreen(
     val snackbar = remember { SnackbarHostState() }
     val languageSaveFailed = stringResource(R.string.app_language_save_failed)
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refreshLanguage() }
+    val scroll = rememberScrollState()
+    val editor by viewModel.themeEditorDraft.collectAsStateWithLifecycle()
+    val draft = editor
+    if (draft != null) {
+        ThemeEditor(draft, viewModel)
+        return
+    }
     SettingsScaffold(stringResource(R.string.settings_title), onBack, snackbarHost = { SnackbarHost(snackbar) }) { padding ->
         Column(
             Modifier
                 .padding(padding)
                 .fillMaxSize()
                 .testTag(SettingsTags.CONTENT)
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(scroll),
         ) {
             ChoiceSetting(R.string.app_language, language, AppLanguage.entries, AppLanguage::label) { chosen ->
                 viewModel.setLanguage(chosen, recreate = { activity?.recreate() }) { snackbar.showSnackbar(languageSaveFailed) }
@@ -169,6 +177,12 @@ fun SettingsScreen(
                 TagCoverPreset::label, viewModel::setCoverPreset,
             )
             SectionTitle(stringResource(R.string.settings_appearance))
+            TextRow(
+                stringResource(R.string.theme_editor_title),
+                stringResource(R.string.theme_editor_summary),
+                Modifier.testTag("theme_editor_open"),
+                viewModel::openThemeEditor,
+            )
             ThemeChoice(appearance.theme.takeIf { appearance.customTheme == null }, viewModel::setTheme)
             ChoiceSetting(
                 R.string.settings_now_playing_layout, appearance.nowPlayingLayout, NowPlayingLayout.entries,
@@ -266,6 +280,7 @@ internal fun SettingsScaffold(
     content: @Composable (PaddingValues) -> Unit,
 ) {
     Scaffold(
+        contentColor = MaterialTheme.colorScheme.onBackground,
         snackbarHost = snackbarHost,
         topBar = {
             TopAppBar(
@@ -282,25 +297,32 @@ internal fun SettingsScaffold(
 }
 
 @Composable
-internal fun SectionTitle(text: String) {
+internal fun SectionTitle(text: String, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val headingColor = if (colors.paletteContrast().accentOnBackground >= 4.5f) colors.primary else colors.onBackground
     Text(
         text = text,
         style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 8.dp),
+        color = headingColor,
+        modifier = modifier.padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 8.dp),
     )
 }
 
 @Composable
 internal fun TextRow(title: String, summary: String, onClick: () -> Unit) {
+    TextRow(title, summary, Modifier, onClick)
+}
+
+@Composable
+private fun TextRow(title: String, summary: String, modifier: Modifier, onClick: () -> Unit) {
     Column(
-        Modifier
+        modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
             .padding(horizontal = 24.dp, vertical = 12.dp),
     ) {
         Text(title, style = MaterialTheme.typography.bodyLarge)
-        Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onBackground)
     }
 }
 
@@ -315,7 +337,7 @@ private fun SwitchRow(title: String, summary: String, checked: Boolean, onChange
     ) {
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onBackground)
         }
         Switch(checked = checked, onCheckedChange = null, modifier = Modifier.padding(start = 16.dp))
     }
@@ -391,7 +413,7 @@ private fun ThemeChoice(theme: ThemeMode?, onChoose: (ThemeMode) -> Unit) {
                     }
                     if (description != null) Text(
                         stringResource(description), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = MaterialTheme.colorScheme.onBackground,
                     )
                 }
                 builtInColorScheme(mode)?.let { ThemePreview(mode, it) }

@@ -4,13 +4,23 @@ import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
+import android.database.MatrixCursor
 import android.net.Uri
+import android.os.Bundle
 import android.os.ParcelFileDescriptor
+import android.provider.OpenableColumns
+import android.system.Os
+import android.system.OsConstants
+import android.system.StructPollfd
+import java.io.File
+import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Random
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -23,10 +33,23 @@ import kotlin.math.sin
 class PipeTestProvider : ContentProvider() {
 
     enum class Mode { COMPLETE, FAILS }
+    private val stalledFontPipes = ConcurrentHashMap<String, ParcelFileDescriptor>()
+    private val queriedFontNames = ConcurrentHashMap.newKeySet<String>()
 
     override fun onCreate(): Boolean = true
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+        uri.getQueryParameter(FONT_NAME_TOKEN)?.let { token ->
+            if (!queriedFontNames.remove(token)) throw FileNotFoundException("Font metadata must be queried before opening")
+            return ParcelFileDescriptor.open(fontFixture(requireNotNull(context), token), ParcelFileDescriptor.MODE_READ_ONLY)
+        }
+        uri.getQueryParameter(FONT_TOKEN)?.let { token ->
+            val (read, write) = ParcelFileDescriptor.createPipe()
+            // Leave the pipe open after the signature so import blocks while copying the body.
+            Os.write(write.fileDescriptor, OPEN_TYPE_SIGNATURE, 0, OPEN_TYPE_SIGNATURE.size)
+            stalledFontPipes.put(token, write)?.close()
+            return read
+        }
         val pipeMode = Mode.valueOf(uri.lastPathSegment.orEmpty())
         val (read, write) = ParcelFileDescriptor.createReliablePipe()
         Thread({
@@ -45,12 +68,39 @@ class PipeTestProvider : ContentProvider() {
         return read
     }
 
-    override fun getType(uri: Uri): String = "audio/wav"
+    override fun getType(uri: Uri): String = when {
+        uri.getQueryParameter(FONT_NAME_TOKEN) != null -> "application/octet-stream"
+        uri.getQueryParameter(FONT_TOKEN) != null -> "font/otf"
+        else -> "audio/wav"
+    }
+
+    override fun call(method: String, arg: String?, extras: Bundle?): Bundle? = when (method) {
+        FONT_READER_CLOSED -> {
+            val write = arg?.let(stalledFontPipes::get)
+            val closed = if (write == null) false else {
+                val state = StructPollfd().apply {
+                    fd = write.fileDescriptor
+                    events = OsConstants.POLLERR.toShort()
+                }
+                Os.poll(arrayOf(state), 0) > 0 && state.revents.toInt() and OsConstants.POLLERR != 0
+            }
+            Bundle().apply { putBoolean(FONT_READER_CLOSED, closed) }
+        }
+        CLOSE_FONT_PIPE -> {
+            arg?.let(stalledFontPipes::remove)?.close()
+            Bundle.EMPTY
+        }
+        else -> super.call(method, arg, extras)
+    }
 
     override fun query(
         uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?,
         sortOrder: String?,
-    ): Cursor? = null
+    ): Cursor? {
+        val token = uri.getQueryParameter(FONT_NAME_TOKEN) ?: return null
+        queriedFontNames.add(token)
+        return MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME)).apply { addRow(arrayOf(FONT_NAME)) }
+    }
 
     override fun insert(uri: Uri, values: ContentValues?): Uri? = null
 
@@ -60,9 +110,37 @@ class PipeTestProvider : ContentProvider() {
 
     companion object {
         const val ERROR = "The device was unplugged"
+        const val FONT_NAME = "Provider font.bin"
+        private const val FONT_NAME_TOKEN = "fontNameToken"
+        private const val FONT_TOKEN = "fontToken"
+        private const val FONT_READER_CLOSED = "fontReaderClosed"
+        private const val CLOSE_FONT_PIPE = "closeFontPipe"
+        private val OPEN_TYPE_SIGNATURE = "OTTO".toByteArray(Charsets.US_ASCII)
 
         fun uri(context: Context, mode: Mode): Uri =
             Uri.parse("content://${context.packageName}.pipetest/${mode.name}")
+
+        fun stalledFont(context: Context): Uri =
+            Uri.parse("content://${context.packageName}.pipetest/stalled.otf").buildUpon()
+                .appendQueryParameter(FONT_TOKEN, UUID.randomUUID().toString()).build()
+
+        fun metadataFirstFont(context: Context, bytes: ByteArray): Pair<Uri, File> {
+            val token = UUID.randomUUID().toString()
+            val fixture = fontFixture(context, token).apply { writeBytes(bytes) }
+            val uri = Uri.parse("content://${context.packageName}.pipetest/ordered-font").buildUpon()
+                .appendQueryParameter(FONT_NAME_TOKEN, token).build()
+            return uri to fixture
+        }
+
+        private fun fontFixture(context: Context, token: String) = File(context.cacheDir, "font-order-$token.bin")
+
+        fun isFontReaderClosed(context: Context, uri: Uri): Boolean =
+            context.contentResolver.call(uri, FONT_READER_CLOSED, uri.getQueryParameter(FONT_TOKEN), null)
+                ?.getBoolean(FONT_READER_CLOSED) == true
+
+        fun closeFontPipe(context: Context, uri: Uri) {
+            context.contentResolver.call(uri, CLOSE_FONT_PIPE, uri.getQueryParameter(FONT_TOKEN), null)
+        }
 
         /** 12 s of a tune, a new random note every quarter second, mono 16-bit at 22 050 Hz. */
         private val WAV: ByteArray by lazy {

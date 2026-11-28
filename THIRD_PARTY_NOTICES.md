@@ -64,10 +64,25 @@ under `third_party/`, pinned to the release tags named below.
   a processed form of the list, so `licenses/publicsuffix-source.txt` says where its Source Code Form is
   (https://publicsuffix.org/list/, as carried by OkHttp 5.5.0), as the licence's section 3.2(a) asks.
 
+## Inter 4.001
+
+- Shipped as the unmodified upright variable TrueType font from the pinned [Google Fonts source](https://github.com/google/fonts/tree/5026800714d07231937d92eb4cceabf06e05d74e/ofl/inter).
+- License: SIL Open Font License 1.1. The app carries the original notice and text in `licenses/inter-OFL.txt`.
+
+## PT Serif 1.000W OFL
+
+- Shipped as the unmodified Regular and Bold TrueType fonts from the pinned [Google Fonts source](https://github.com/google/fonts/tree/5026800714d07231937d92eb4cceabf06e05d74e/ofl/ptserif).
+- License: SIL Open Font License 1.1. The app carries the original notice and text in `licenses/pt-serif-OFL.txt`.
+
+## IBM Plex Mono 2.3
+
+- Shipped as the unmodified Regular, Medium, SemiBold and Bold TrueType fonts from the pinned [Google Fonts source](https://github.com/google/fonts/tree/5026800714d07231937d92eb4cceabf06e05d74e/ofl/ibmplexmono).
+- License: SIL Open Font License 1.1. The app carries the original notice and text in `licenses/ibm-plex-mono-OFL.txt`.
+
 The app carries all of these texts in its assets under `licenses/`. The Maven modules of the runtime classpath, with their
 licences, are listed on the app's licences screen (docs/library.md §14.2).
 
-## Test recordings (not distributed)
+## Test recordings and fonts (not shipped)
 
 The fingerprint tests download freely licensed recordings at test time; they are not stored in this repository.
 `nativelib/fingerprint-samples.json` lists each one with its source and license:
@@ -78,3 +93,7 @@ The fingerprint tests download freely licensed recordings at test time; they are
   Musopen Symphony Orchestra, public domain.
 - J. Strauss I, Radetzky March, performed by "The President's Own" United States Marine Band, public domain as a
   work of the U.S. federal government.
+
+The Android test APK carries the unmodified IBM Plex Mono Regular TrueType font from the Google Fonts source above and
+the unmodified Regular OpenType CFF font (2.005) from the pinned [IBM Plex source](https://github.com/IBM/plex/tree/ba3013d72a8419a22c758cc51c44e04ac7ea565b/packages/plex-mono/fonts/complete/otf).
+The test assets in `app/src/androidTest/assets/fonts/` include the exact SIL Open Font License 1.1 notice and text for each fixture.

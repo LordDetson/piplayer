@@ -34,6 +34,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.lorddetson.piplayer.R
+import io.github.lorddetson.piplayer.settings.ThemeFontSelection
 import io.github.lorddetson.piplayer.settings.CustomTheme
 import io.github.lorddetson.piplayer.settings.ThemePackage
 import io.github.lorddetson.piplayer.settings.librarytabs.LibraryButton
@@ -121,7 +122,7 @@ private fun ThemePackagePreview(theme: ThemePackage, cancel: () -> Unit, apply: 
         title = { Text(stringResource(R.string.theme_package_preview)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                PiPlayerTheme(mode = theme.base, palette = theme.palette) {
+                PiPlayerTheme(mode = theme.base, palette = theme.palette, font = ThemeFontSelection.System) {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = MaterialTheme.shapes.medium,
@@ -130,7 +131,7 @@ private fun ThemePackagePreview(theme: ThemePackage, cancel: () -> Unit, apply: 
                     ) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(theme.name, style = MaterialTheme.typography.titleMedium)
-                            Surface(shape = MaterialTheme.shapes.small) {
+                            Surface(shape = MaterialTheme.shapes.small, contentColor = MaterialTheme.colorScheme.onSurface) {
                                 Row(
                                     modifier = Modifier.padding(8.dp),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),

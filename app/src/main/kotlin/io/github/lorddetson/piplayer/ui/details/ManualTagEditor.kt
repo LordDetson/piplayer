@@ -22,6 +22,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -293,16 +294,19 @@ internal fun ManualTagEditorScreen(fileId: Long, onBack: () -> Unit) {
         model.consentResult(result.resultCode == Activity.RESULT_OK)
     }
     BackHandler(enabled = state.preview != null && !state.waitingForPlayback) { model.closePreview() }
-    Scaffold(topBar = {
-        TopAppBar(
-            title = { Text(stringResource(R.string.manual_tag_open)) },
-            navigationIcon = {
-                IconButton(onClick = { if (state.waitingForPlayback || !model.closePreview()) onBack() }) {
-                    Icon(painterResource(R.drawable.ic_back), stringResource(R.string.library_back))
-                }
-            },
-        )
-    }) { padding ->
+    Scaffold(
+        contentColor = MaterialTheme.colorScheme.onBackground,
+        topBar = {
+            TopAppBar(
+                title = { Text(stringResource(R.string.manual_tag_open)) },
+                navigationIcon = {
+                    IconButton(onClick = { if (state.waitingForPlayback || !model.closePreview()) onBack() }) {
+                        Icon(painterResource(R.drawable.ic_back), stringResource(R.string.library_back))
+                    }
+                },
+            )
+        },
+    ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             val shown = state
             if (shown.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
