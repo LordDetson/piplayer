@@ -39,6 +39,7 @@ import io.github.lorddetson.piplayer.settings.CustomTheme
 import io.github.lorddetson.piplayer.settings.CustomThemesSettings
 import io.github.lorddetson.piplayer.settings.HiddenFiles
 import io.github.lorddetson.piplayer.settings.LibrarySettings
+import io.github.lorddetson.piplayer.settings.ListSorts
 import io.github.lorddetson.piplayer.settings.SettingsFiles
 import io.github.lorddetson.piplayer.settings.ThemeMode
 import io.github.lorddetson.piplayer.settings.UiCanvasBounds
@@ -164,7 +165,7 @@ class ConfigurationSettingsScreenTest {
         click("configuration_export")
         await("configuration_status")
         val exported = Json.parseToJsonElement(document.readText()).jsonObject
-        assertThat(exported.getValue("version")).isEqualTo(JsonPrimitive(1))
+        assertThat(exported.getValue("version")).isEqualTo(JsonPrimitive(3))
         val exportedLibrary = exported.getValue("library").jsonObject
         assertThat(exportedLibrary.getValue("showSystemSounds").jsonPrimitive.boolean).isFalse()
         val changedLibrary = JsonObject(exportedLibrary + ("showSystemSounds" to JsonPrimitive(true)))
@@ -188,6 +189,40 @@ class ConfigurationSettingsScreenTest {
         await("configuration_status")
         assertThat(showSystemSounds()).isFalse()
         compose.onNodeWithTag("configuration_undo").assertDoesNotExist()
+    }
+
+    @Test
+    fun folderModePreviewUsesLocalizedLabelsAndUndoRestoresTheSetting() {
+        val key = ListSorts.FOLDERS_MODE
+        val previous = runBlocking { settings.data.first()[key] }
+        runBlocking { SettingsFiles.edit(settings) { it.remove(key) } }
+        try {
+            document.writeText("""{"version":3,"library":{"foldersMode":"tree"}}""")
+            click("configuration_import")
+            await("configuration_change_library_foldersMode")
+            val activity = compose.activity
+            compose.onNode(hasText(activity.getString(R.string.folders_mode_title))).assertExists()
+            compose.onNode(hasText(activity.getString(
+                R.string.configuration_before, activity.getString(R.string.folders_mode_levels),
+            ))).assertExists()
+            compose.onNode(hasText(activity.getString(
+                R.string.configuration_after, activity.getString(R.string.folders_mode_tree),
+            ))).assertExists()
+            assertThat(runBlocking { settings.data.first()[key] }).isNull()
+
+            compose.onNodeWithTag("configuration_apply").performClick()
+            await("configuration_undo")
+            assertThat(runBlocking { settings.data.first()[key] }).isEqualTo("tree")
+            click("configuration_undo")
+            await("configuration_status")
+            assertThat(runBlocking { settings.data.first()[key] }).isNull()
+        } finally {
+            runBlocking {
+                SettingsFiles.edit(settings) { preferences ->
+                    if (previous == null) preferences.remove(key) else preferences[key] = previous
+                }
+            }
+        }
     }
 
     @Test

@@ -81,6 +81,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -105,6 +106,7 @@ import androidx.compose.ui.text.font.FontStyle
 import io.github.lorddetson.piplayer.library.lists.SongQuery
 import io.github.lorddetson.piplayer.library.lists.SongSort
 import io.github.lorddetson.piplayer.library.songs.Song
+import io.github.lorddetson.piplayer.settings.FoldersMode
 import io.github.lorddetson.piplayer.settings.ListName
 import io.github.lorddetson.piplayer.settings.ListOrder
 import io.github.lorddetson.piplayer.settings.ListSorts
@@ -288,6 +290,7 @@ internal fun LibraryScreen(host: LibraryHost, chrome: LibraryWorkspaceChrome? = 
     }
 
     val songs = viewModel(key = "songs") { SongsViewModel(app, saved = createSavedStateHandle()) }
+    val customSelection = viewModel { CustomTabSelectionViewModel(createSavedStateHandle()) }
     // The songs the Folders tab shows itself, while it shows some (docs/library.md §20.1).
     var folderSongs by remember { mutableStateOf<SongsViewModel?>(null) }
     fun selectTab(id: String) {
@@ -295,6 +298,7 @@ internal fun LibraryScreen(host: LibraryHost, chrome: LibraryWorkspaceChrome? = 
         if (id != activeId) {
             songs.endSelection()
             folderSongs?.endSelection()
+            customSelection.clear()
         }
         tabName = id
         if (id in customTabs || tabState?.selectedId in customTabs) {
@@ -345,6 +349,18 @@ internal fun LibraryScreen(host: LibraryHost, chrome: LibraryWorkspaceChrome? = 
     val customOrder = if (customSource is CustomTabTemplateSource.Playlist) {
         ListOrder(playlistSort?.getString("field") ?: "position", playlistSort?.getBoolean("reversed") ?: false)
     } else storedCustomOrder
+    if (custom == null && tabState != null && canvasLoaded) {
+        SideEffect { customSelection.clear() }
+    }
+    val customList = custom?.let { rememberCustomTabList(it, customOrder, search, access.granted, customSelection) }
+    val customSelected = customList?.selection?.takeIf { access.granted }
+    val selectionBar: (@Composable () -> Unit)? = when {
+        selecting != null && selected != null -> { { SongsSelectionBar(host, selecting, selected) } }
+        customList != null && customSelected != null -> {
+            { SongsSelectionBar(host, customSelected, customList::selected, customList::selectAll, customList::endSelection) }
+        }
+        else -> null
+    }
     var sortMenuOpen by remember(activeId) { mutableStateOf(false) }
     val changeSortMenu: (Boolean) -> Unit = { sortMenuOpen = it }
     val openSort: () -> Unit = { sortMenuOpen = true }
@@ -365,11 +381,16 @@ internal fun LibraryScreen(host: LibraryHost, chrome: LibraryWorkspaceChrome? = 
                 grid = artists.grid.collectAsStateWithLifecycle().value, onGrid = artists::setGrid, anchor = anchor,
                 expanded = sortMenuOpen, onExpandedChange = changeSortMenu,
             )
-            LibraryTab.FOLDERS -> SortButton(
-                ListName.FOLDERS, folders.order.collectAsStateWithLifecycle().value, folders::setOrder,
-                grid = folders.grid.collectAsStateWithLifecycle().value, onGrid = folders::setGrid, anchor = anchor,
-                expanded = sortMenuOpen, onExpandedChange = changeSortMenu,
-            )
+            LibraryTab.FOLDERS -> {
+                val mode by folders.foldersMode.collectAsStateWithLifecycle()
+                SortButton(
+                    ListName.FOLDERS, folders.order.collectAsStateWithLifecycle().value, folders::setOrder,
+                    grid = folders.grid.collectAsStateWithLifecycle().value.takeIf { mode == FoldersMode.LEVELS },
+                    onGrid = folders::setGrid, anchor = anchor,
+                    expanded = sortMenuOpen, onExpandedChange = changeSortMenu,
+                    foldersMode = mode, onFoldersMode = folders::setFoldersMode,
+                )
+            }
             LibraryTab.PLAYLISTS -> SortButton(
                 ListName.PLAYLISTS, ListOrder(ListName.PLAYLISTS.defaultField), {},
                 grid = playlistGrid.collectAsStateWithLifecycle(initialValue = false).value,
@@ -466,7 +487,7 @@ internal fun LibraryScreen(host: LibraryHost, chrome: LibraryWorkspaceChrome? = 
         val toolbarButtons = if (floating && placedButtons != null) {
             placedButtons.map { it.removePrefix("library:") }.filter(LibraryButton.byId::containsKey)
         } else visibleButtons
-        if (selecting != null && selected != null) SongsSelectionBar(host, selecting, selected) else LibraryTopBar(
+        if (selectionBar != null) selectionBar() else LibraryTopBar(
             title = stringResource(R.string.app_name),
             onBack = null,
             searching = searching,
@@ -607,8 +628,8 @@ internal fun LibraryScreen(host: LibraryHost, chrome: LibraryWorkspaceChrome? = 
                 canvasLoaded = true
             },
             canvasChrome = {
-                if (selecting != null && selected != null) {
-                    SongsSelectionBar(host, selecting, selected)
+                if (selectionBar != null) {
+                    selectionBar()
                 } else if (searching) {
                     LibraryTopBar(
                         title = stringResource(R.string.app_name),
@@ -681,9 +702,9 @@ internal fun LibraryScreen(host: LibraryHost, chrome: LibraryWorkspaceChrome? = 
                     sections = { list -> list.map { it.section } },
                     tiles = { list -> genreTiles(list, host) },
                 ) { list -> genreItems(list, host) }
-                null -> if (custom != null) {
+                null -> if (custom != null && customList != null) {
                     key(custom.definition.id, custom.resolvedSource, custom.playlistCreatedAt) {
-                        CustomTabContent(custom, customOrder, search, access, host, modifier) {
+                        CustomTabContent(custom, customList, customOrder, search, access, host, modifier) {
                             customDialog = CustomTabDialog.Rebind(custom)
                         }
                     }
@@ -1108,6 +1129,7 @@ internal fun FolderContent(
 ) {
     // Null unless the songs below say otherwise in the same composition.
     var shownSongs: SongsViewModel? = null
+    var lastLoadedSongs by remember { mutableStateOf<SongsViewModel?>(null) }
     SideEffect { onSongs(shownSongs) }
     if (!access.granted) return PermissionCard(access.deniedForGood, access.request, access.openSettings, modifier)
     val app = LocalContext.current.applicationContext as Application
@@ -1115,7 +1137,7 @@ internal fun FolderContent(
         viewModel.onStart(access.granted)
         onStopOrDispose { viewModel.onStop() }
     }
-    val page = when (val state = viewModel.state.collectAsStateWithLifecycle().value) {
+    val page = when (val state = viewModel.displayed.collectAsStateWithLifecycle().value) {
         GroupsState.Loading -> return if (empty?.scanning == true) Scanning(modifier) else Loading(modifier)
         is GroupsState.Loaded -> state.value
     }
@@ -1124,11 +1146,19 @@ internal fun FolderContent(
     val songs = if (at == null) null else viewModel(key = "folder songs " + at.key) {
         SongsViewModel(app, SongQuery.folder(at.volume, at.relativePath), ListName.FOLDERS, createSavedStateHandle())
     }
-    val targets = page.entries.map { QueueTarget.Folder(it.volume, it.relativePath) }
+    SideEffect {
+        if (lastLoadedSongs !== songs) {
+            lastLoadedSongs?.endSelection()
+            lastLoadedSongs = songs
+        }
+    }
+    val targets = remember(page.entries) { page.entries.map { QueueTarget.Folder(it.volume, it.relativePath) } }
     val selection = rememberCollectionSelection(targets, search, onStart = { songs?.endSelection() })
     val selectedSongs = songs?.selection?.collectAsStateWithLifecycle()?.value
     LaunchedEffect(selectedSongs != null) { if (selectedSongs != null) selection.end() }
-    val grid by viewModel.grid.collectAsStateWithLifecycle()
+    val storedGrid by viewModel.grid.collectAsStateWithLifecycle()
+    val allowGrid = page.mode == FoldersMode.LEVELS
+    val grid = allowGrid && storedGrid
     val internal = stringResource(R.string.internal_storage)
     val row: @Composable (FolderEntry) -> Unit = { entry ->
         val name = if (entry.relativePath.isEmpty()) volumeName(entry.volume, internal) else entry.name
@@ -1137,14 +1167,26 @@ internal fun FolderContent(
         val menu = folderMenu(host, entry.volume, entry.relativePath)
         val selected = selection.row(QueueTarget.Folder(entry.volume, entry.relativePath))
         val openLabel = stringResource(R.string.open_folder)
-        val open = { host.openFolder(entry.volume, entry.relativePath) }
+        val open = {
+            if (at != FolderKey(entry.volume, entry.relativePath)) songs?.endSelection()
+            host.openFolder(entry.volume, entry.relativePath)
+        }
         if (grid) CollectionTile(name, details, R.drawable.ic_folder, openLabel, open, row = selected) {
             QueueMenuButton(stringResource(R.string.song_menu, name), menu)
         } else GroupRow(name, details, openLabel, menu, row = selected,
             leading = { Icon(painterResource(R.drawable.ic_folder), contentDescription = null) }, onClick = open)
     }
     val folderItems: LazyListScope.() -> Unit = {
-        items(page.entries, key = ::folderEntryKey) { row(it) }
+        val branches = page.branches
+        if (branches == null) {
+            items(page.entries, key = ::folderEntryKey) { row(it) }
+        } else {
+            items(branches, key = { folderEntryKey(it.entry) }) { branch ->
+                val entry = branch.entry
+                val name = if (entry.relativePath.isEmpty()) volumeName(entry.volume, internal) else entry.name
+                FolderBranchRow(branch, name, { viewModel.toggleBranch(branch.key) }) { row(entry) }
+            }
+        }
     }
     val folderTiles: LazyGridScope.() -> Unit = {
         items(page.entries, key = ::folderEntryKey) { row(it) }
@@ -1199,7 +1241,7 @@ internal fun FolderContent(
             emptyText = stringResource(if (search.isBlank()) R.string.list_empty else R.string.search_nothing_found),
             headerItems = page.entries.size + if (showPlayAll) 1 else 0,
             headerSections = (if (showPlayAll) listOf(null) else emptyList()) + page.entries.map { it.section },
-            allowGrid = true,
+            allowGrid = allowGrid,
             gridHeader = {
                 if (showPlayAll) item(key = "play all", span = { GridItemSpan(maxLineSpan) }) { playAllButton() }
                 folderTiles()
@@ -1255,6 +1297,8 @@ internal fun SortButton(
     expanded: Boolean? = null,
     onExpandedChange: ((Boolean) -> Unit)? = null,
     fields: List<String> = list.fields,
+    foldersMode: FoldersMode? = null,
+    onFoldersMode: (FoldersMode) -> Unit = {},
 ) {
     var localOpen by remember { mutableStateOf(false) }
     fun setOpen(open: Boolean) {
@@ -1306,6 +1350,25 @@ internal fun SortButton(
                         onGrid(!grid)
                     },
                 )
+            }
+            if (foldersMode != null) {
+                HorizontalDivider()
+                for (mode in FoldersMode.entries) {
+                    val chosen = foldersMode == mode
+                    val label = if (mode == FoldersMode.LEVELS) R.string.folders_mode_levels else R.string.folders_mode_tree
+                    DropdownMenuItem(
+                        text = { Text(stringResource(label)) },
+                        leadingIcon = { RadioButton(selected = chosen, onClick = null) },
+                        modifier = Modifier.testTag("folders_mode_" + mode.stored).semantics {
+                            role = Role.RadioButton
+                            selected = chosen
+                        },
+                        onClick = {
+                            setOpen(false)
+                            onFoldersMode(mode)
+                        },
+                    )
+                }
             }
         }
     }

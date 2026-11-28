@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="folders_mode_title">Folders view</string>
+    <string name="folders_mode_levels">Levels</string>
+    <string name="folders_mode_tree">Tree</string>
+    <string name="folder_branch_expanded">Expanded</string>
+    <string name="folder_branch_collapsed">Collapsed</string>
+    <string name="folder_branch_expand">Expand folder</string>
+    <string name="folder_branch_collapse">Collapse folder</string>
+</resources>

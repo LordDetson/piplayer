@@ -2410,9 +2410,9 @@ open choices to the recommendations (14.11.2026); they are marked "decision".
    yet; the first loaded list judges it as above. "Select all" there selects the list that loads first, also when it
    replaces a restored selection: it is the person's own choice, so it is not dropped as an "all except" of other chips
    (§20.5).
-9. On the library screen a switch of tabs ends selection: the selection belongs to the list it was made in. The mini
-   player and the header items of a page (an album on an artist page, a subfolder, "Play", "Shuffle", the chips) work as
-   usual; a page opened from there and closed again finds its selection as it was (decision).
+9. Song selection belongs to the open list. Switching tabs or opening a different folder ends that selection.
+   The mini player and other header items (an album on an artist page, "Play", "Shuffle", the chips) work as usual.
+   Returning from a page opened through another header item restores that list's selection.
 10. Accessibility: a song row says that it is selected or not and has the role of a check box while selecting; outside
     selection its long press is labelled "Select" and it offers "Select" as an accessibility action, so TalkBack and
     switch access reach selection without a long press. The selection bar's title is a polite live region, so the count

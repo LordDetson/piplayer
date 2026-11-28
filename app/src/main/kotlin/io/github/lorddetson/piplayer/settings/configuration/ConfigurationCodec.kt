@@ -8,6 +8,7 @@ import io.github.lorddetson.piplayer.nativelib.taglib.Id3v1WritePolicy
 import io.github.lorddetson.piplayer.settings.AppLanguage
 import io.github.lorddetson.piplayer.settings.BottomNavigationDocument
 import io.github.lorddetson.piplayer.settings.CustomThemesSettings
+import io.github.lorddetson.piplayer.settings.FoldersMode
 import io.github.lorddetson.piplayer.settings.HiddenFiles
 import io.github.lorddetson.piplayer.settings.ListName
 import io.github.lorddetson.piplayer.settings.MiniPlayerPanelDocument
@@ -48,6 +49,7 @@ internal object ConfigurationCodec {
     const val MAX_BYTES = 4 * 1024 * 1024
     private const val BASE_VERSION = 1
     private const val CUSTOM_TABS_VERSION = 2
+    private const val FOLDERS_MODE_VERSION = 3
     private const val BUILT_IN = "built_in"
 
     private val languages = mapOf(AppLanguage.SYSTEM to "system", AppLanguage.ENGLISH to "en", AppLanguage.RUSSIAN to "ru")
@@ -82,7 +84,11 @@ internal object ConfigurationCodec {
         val document = orderedObject {
             val hasCustomTabs = patch.library.customTabs.isNotEmpty() || patch.library.customTabOrder != null ||
                 patch.appearance.referencedCustomTabIds().isNotEmpty()
-            add("version", if (hasCustomTabs) CUSTOM_TABS_VERSION else BASE_VERSION)
+            add("version", when {
+                patch.library.foldersMode != null -> FOLDERS_MODE_VERSION
+                hasCustomTabs -> CUSTOM_TABS_VERSION
+                else -> BASE_VERSION
+            })
             add("language", patch.language?.let(languages::getValue))
             addObject("library", libraryJson(patch.library))
             addObject("tagWriting", orderedObject {
@@ -116,8 +122,8 @@ internal object ConfigurationCodec {
             val text = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes, 0, length)).toString()
             val document = ConfigurationJsonReader(text).read()
             val version = document["version"]?.documentInt() ?: return ConfigurationRead.Invalid
-            if (version !in BASE_VERSION..CUSTOM_TABS_VERSION) return ConfigurationRead.UnsupportedVersion
-            ConfigurationRead.Loaded(readPatch(document, allowCustomTabs = version >= CUSTOM_TABS_VERSION))
+            if (version !in BASE_VERSION..FOLDERS_MODE_VERSION) return ConfigurationRead.UnsupportedVersion
+            ConfigurationRead.Loaded(readPatch(document, version))
         } catch (_: CharacterCodingException) {
             ConfigurationRead.Invalid
         } catch (_: IllegalArgumentException) {
@@ -141,11 +147,12 @@ internal object ConfigurationCodec {
         return length
     }
 
-    private fun readPatch(value: JsonElement, allowCustomTabs: Boolean): ConfigurationPatch {
+    private fun readPatch(value: JsonElement, version: Int): ConfigurationPatch {
+        val allowCustomTabs = version >= CUSTOM_TABS_VERSION
         val root = value.documentObject("version", "language", "library", "tagWriting", "sleepTimer", "appearance")
         val writing = root["tagWriting"]?.documentObject("id3v1", "cover").orEmpty()
         val timer = root["sleepTimer"]?.documentObject("hours", "minutes", "finishTrack").orEmpty()
-        val library = root["library"]?.let { readLibrary(it, allowCustomTabs) } ?: LibraryPatch()
+        val library = root["library"]?.let { readLibrary(it, version) } ?: LibraryPatch()
         val patch = ConfigurationPatch(
             language = root["language"]?.let { languages.knownId(it.documentString()) },
             library = library,
@@ -170,6 +177,7 @@ internal object ConfigurationCodec {
         add("showRecordings", patch.showRecordings)
         add("minLengthSeconds", patch.minLengthSeconds)
         add("legacyEncodingId", patch.legacyEncodingId)
+        add("foldersMode", patch.foldersMode?.stored)
         addObject("lists", orderedObject {
             for ((list, change) in patch.lists) put(list.id, orderedObject {
                 add("field", change.field)
@@ -186,11 +194,13 @@ internal object ConfigurationCodec {
         patch.customTabOrder?.let { put("customTabOrder", JsonArray(it.map(::JsonPrimitive))) }
     }
 
-    private fun readLibrary(value: JsonElement, allowCustomTabs: Boolean): LibraryPatch {
+    private fun readLibrary(value: JsonElement, version: Int): LibraryPatch {
         val fields = value.documentObject(
-            "showSystemSounds", "showRecordings", "minLengthSeconds", "legacyEncodingId", "lists", "customTabs", "customTabOrder",
+            "showSystemSounds", "showRecordings", "minLengthSeconds", "legacyEncodingId", "lists", "customTabs",
+            "customTabOrder", "foldersMode",
         )
-        require(allowCustomTabs || "customTabs" !in fields && "customTabOrder" !in fields)
+        require(version >= CUSTOM_TABS_VERSION || "customTabs" !in fields && "customTabOrder" !in fields)
+        require(version >= FOLDERS_MODE_VERSION || "foldersMode" !in fields)
         return LibraryPatch(
             showSystemSounds = fields["showSystemSounds"]?.documentBoolean(),
             showRecordings = fields["showRecordings"]?.documentBoolean(),
@@ -214,6 +224,7 @@ internal object ConfigurationCodec {
                 require(order.size == order.toSet().size)
                 order
             },
+            foldersMode = fields["foldersMode"]?.let { FoldersMode.fromStored(it.documentString()) ?: errorShape() },
         )
     }
 

@@ -4,6 +4,7 @@ import io.github.lorddetson.piplayer.library.customtabs.CustomTabDefinition
 import io.github.lorddetson.piplayer.nativelib.taglib.Id3v1WritePolicy
 import io.github.lorddetson.piplayer.settings.AppLanguage
 import io.github.lorddetson.piplayer.settings.BottomNavigationLayout
+import io.github.lorddetson.piplayer.settings.FoldersMode
 import io.github.lorddetson.piplayer.settings.ListName
 import io.github.lorddetson.piplayer.settings.MiniPlayerPanel
 import io.github.lorddetson.piplayer.settings.NowPlayingLayout
@@ -32,6 +33,7 @@ internal data class LibraryPatch(
     val lists: Map<ListName, ListPatch> = emptyMap(),
     val customTabs: Map<String, CustomTabDefinition> = emptyMap(),
     val customTabOrder: List<String>? = null,
+    val foldersMode: FoldersMode? = null,
 )
 
 internal data class ListPatch(val field: String? = null, val reversed: Boolean? = null, val grid: Boolean? = null)

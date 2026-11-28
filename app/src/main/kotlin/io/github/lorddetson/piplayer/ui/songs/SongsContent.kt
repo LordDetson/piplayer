@@ -125,7 +125,9 @@ class SongMenu(
  * The selection of a song list's rows (docs/library.md §20.2): whether it is [selecting], whether a song is selected,
  * and [toggle], which a long press calls to start it and a tap while selecting.
  */
-class SongSelection(val selecting: Boolean, val isSelected: (Long) -> Boolean, val toggle: (Long) -> Unit)
+class SongSelection(val selecting: Boolean, val isSelected: (Long) -> Boolean, val toggle: (Long) -> Unit) {
+    internal fun row(key: Long) = RowSelection(selecting, selecting && isSelected(key)) { toggle(key) }
+}
 
 /**
  * What a selection's menu does with favorites (docs/library.md §20.3): the [state] of the selected songs by file ID, read
@@ -230,7 +232,10 @@ fun SongsContent(
                     }
                     if (discRows == null) {
                         itemsIndexed(state.songs, key = songKey) { row, song ->
-                            SongRow(song, playing = song.id == currentSongId, menu = menu, selection = selection, onClick = { onSongClick(row, song) })
+                            SongRow(
+                                song, playing = song.id == currentSongId, menu = menu,
+                                row = selection?.row(songKey(row, song)), onClick = { onSongClick(row, song) },
+                            )
                         }
                     } else {
                         items(discRows, key = { it.key }) { entry ->
@@ -240,7 +245,7 @@ fun SongsContent(
                                     entry.song,
                                     playing = entry.song.id == currentSongId,
                                     menu = menu,
-                                    selection = selection,
+                                    row = selection?.row(songKey(entry.row, entry.song)),
                                     onClick = { onSongClick(entry.row, entry.song) },
                                 )
                             }
@@ -253,7 +258,7 @@ fun SongsContent(
                             modifier = Modifier.padding(16.dp))
                     }
                     itemsIndexed(state.songs, key = songKey) { row, song ->
-                        SongTile(song, song.id == currentSongId, menu, selection) { onSongClick(row, song) }
+                        SongTile(song, song.id == currentSongId, menu, selection?.row(songKey(row, song))) { onSongClick(row, song) }
                     }
                 }
                 val label: (Int) -> String? = { item ->
@@ -284,11 +289,10 @@ fun SongsContent(
 }
 
 @Composable
-private fun SongTile(song: Song, playing: Boolean, menu: SongMenu?, selection: SongSelection?, onClick: () -> Unit) {
+private fun SongTile(song: Song, playing: Boolean, menu: SongMenu?, row: RowSelection?, onClick: () -> Unit) {
     val shape = RoundedCornerShape(12.dp)
     val artist = song.artist ?: stringResource(R.string.songs_unknown_artist)
     val playingText = stringResource(R.string.song_playing)
-    val row = selection?.let { RowSelection(it.selecting, it.selecting && it.isSelected(song.id)) { it.toggle(song.id) } }
     Column(Modifier.clip(shape).selectableRow(row, stringResource(R.string.songs_play), onClick)
         .semantics { if (playing && row?.selecting != true) stateDescription = playingText }.padding(8.dp)) {
         Box {
@@ -389,10 +393,9 @@ internal fun PermissionCard(
 
 /** A song: its title, artist and length; the playing one is marked, and its menu goes to its album, artists and folder. */
 @Composable
-private fun SongRow(song: Song, playing: Boolean, menu: SongMenu?, selection: SongSelection?, onClick: () -> Unit) {
+private fun SongRow(song: Song, playing: Boolean, menu: SongMenu?, row: RowSelection?, onClick: () -> Unit) {
     val artist = song.artist ?: stringResource(R.string.songs_unknown_artist)
     val playingText = stringResource(R.string.song_playing)
-    val row = selection?.let { RowSelection(it.selecting, it.selecting && it.isSelected(song.id)) { it.toggle(song.id) } }
     ListItem(
         headlineContent = {
             Text(

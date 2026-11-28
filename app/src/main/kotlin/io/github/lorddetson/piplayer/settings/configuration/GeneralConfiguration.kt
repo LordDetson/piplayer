@@ -23,6 +23,7 @@ internal fun generalConfiguration(preferences: Preferences): ConfigurationPatch 
             showRecordings = hidden.showRecordings,
             minLengthSeconds = hidden.minLengthSeconds,
             legacyEncodingId = LegacyEncodings.fromStored(preferences[LibrarySettings.LEGACY_ENCODING])?.name ?: AUTOMATIC_ENCODING,
+            foldersMode = ListSorts.foldersModeOf(preferences),
             lists = ListName.entries.associateWith { name ->
                 val order = ListSorts.orderOf(preferences, name)
                 ListPatch(order.field, order.reversed, ListSorts.gridOf(preferences, name).takeIf { name.offersGrid })
@@ -72,6 +73,7 @@ internal fun mergeGeneralConfiguration(
     setting(lib, "library.showRecordings", HiddenFiles.SHOW_RECORDINGS, stored.library.showRecordings, library.showRecordings) { it }
     setting(lib, "library.minLengthSeconds", HiddenFiles.MIN_LENGTH_SECONDS, stored.library.minLengthSeconds, library.minLengthSeconds) { it }
     setting(lib, "library.legacyEncodingId", LibrarySettings.LEGACY_ENCODING, stored.library.legacyEncodingId, library.legacyEncodingId) { encoding }
+    setting(lib, "library.foldersMode", ListSorts.FOLDERS_MODE, stored.library.foldersMode?.stored, library.foldersMode?.stored) { it }
     for ((name, listPatch) in library.lists) {
         val prior = stored.library.lists.getValue(name)
         val prefix = "library.lists.${name.id}"

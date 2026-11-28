@@ -12,6 +12,7 @@ import io.github.lorddetson.piplayer.ui.selection.SelectionBar
 import io.github.lorddetson.piplayer.ui.selection.SelectionMenuItems
 import io.github.lorddetson.piplayer.ui.selection.SelectionUi
 import io.github.lorddetson.piplayer.ui.songs.FavoriteBatch
+import io.github.lorddetson.piplayer.ui.songs.SelectedSongs
 import io.github.lorddetson.piplayer.ui.songs.SelectionMenuState
 import io.github.lorddetson.piplayer.ui.songs.SelectionPlace
 import io.github.lorddetson.piplayer.ui.songs.SongsViewModel
@@ -25,13 +26,26 @@ import io.github.lorddetson.piplayer.ui.songs.TrackMenuOffers
  */
 @Composable
 internal fun SongsSelectionBar(host: LibraryHost, viewModel: SongsViewModel, state: SelectionUi<Long>) {
-    SelectionBack(selecting = true, onEnd = viewModel::endSelection)
-    SelectionBar(state, onClose = viewModel::endSelection, onSelectAll = viewModel::selectAll, onDeselectAll = viewModel::endSelection) { close ->
-        // Read when the menu opens, since a dropdown composes its entries only while it is open.
-        val selected = remember(state) { viewModel.selected() }
-        val songs = selected?.songs.orEmpty()
-        var favorites by remember(state) { mutableStateOf<FavoriteBatch?>(null) }
-        LaunchedEffect(state) { favorites = host.favoriteBatch?.state?.invoke(songs.map { it.id }) }
+    SongsSelectionBar(host, state, viewModel::selected, viewModel::selectAll, viewModel::endSelection)
+}
+
+@Composable
+internal fun SongsSelectionBar(
+    host: LibraryHost,
+    state: SelectionUi<Long>,
+    readSelected: () -> SelectedSongs?,
+    onSelectAll: () -> Unit,
+    onEnd: () -> Unit,
+) {
+    SelectionBack(selecting = true, onEnd = onEnd)
+    SelectionBar(state, onClose = onEnd, onSelectAll = onSelectAll, onDeselectAll = onEnd) { close ->
+        val songs = readSelected()?.songs.orEmpty()
+        val ids = songs.map { it.id }.distinct()
+        val favoriteActions = host.favoriteBatch
+        var favorites by remember(ids, favoriteActions) { mutableStateOf<FavoriteBatch?>(null) }
+        LaunchedEffect(ids, favoriteActions) {
+            if (ids.isNotEmpty()) favorites = favoriteActions?.state?.invoke(ids)
+        }
         val offers = TrackMenuOffers(
             addToPlaylist = host.playlists != null,
             favorites = host.favoriteBatch != null,
@@ -39,21 +53,28 @@ internal fun SongsSelectionBar(host: LibraryHost, viewModel: SongsViewModel, sta
             details = host.menu.details != null,
             identify = host.batch != null,
         )
-        val entries = TrackMenu.selectionEntries(SelectionPlace.LIST, offers, SelectionMenuState(songs.size, songs.size, favorites))
+        val entries = TrackMenu.selectionEntries(SelectionPlace.LIST, offers, SelectionMenuState(songs.size, ids.size, favorites))
         SelectionMenuItems(entries, close) { entry ->
-            val target = selected?.target ?: return@SelectionMenuItems
+            val current = readSelected()?.takeIf { it.songs.isNotEmpty() } ?: return@SelectionMenuItems
+            val target = current.target
             when (entry) {
                 TrackMenuEntry.Play -> host.playSelection(target)
                 TrackMenuEntry.PlayNext -> host.addToQueue(target, true)
                 TrackMenuEntry.AddToQueue -> host.addToQueue(target, false)
                 // A cancelled chooser keeps the selection (§20.3).
-                TrackMenuEntry.AddToPlaylist -> return@SelectionMenuItems host.playlists?.addSelected?.invoke(target, viewModel::endSelection) ?: Unit
-                is TrackMenuEntry.Favorite -> host.favoriteBatch?.set?.invoke(songs.map { it.id }, !entry.favorite)
-                TrackMenuEntry.Identify -> host.batch?.identify(BatchRequest.Selection(songs.map { it.id }))
-                TrackMenuEntry.Details -> songs.singleOrNull()?.let { host.menu.details?.invoke(it) }
+                TrackMenuEntry.AddToPlaylist -> {
+                    host.playlists?.addSelected?.invoke(target, onEnd)
+                    return@SelectionMenuItems
+                }
+                is TrackMenuEntry.Favorite -> favoriteActions?.set?.invoke(current.songs.map { it.id }.distinct(), !entry.favorite)
+                TrackMenuEntry.Identify -> host.batch?.identify(BatchRequest.Selection(current.songs.map { it.id }.distinct()))
+                TrackMenuEntry.Details -> {
+                    val song = current.songs.singleOrNull() ?: return@SelectionMenuItems
+                    host.menu.details?.invoke(song)
+                }
                 else -> Unit
             }
-            viewModel.endSelection()
+            onEnd()
         }
     }
 }

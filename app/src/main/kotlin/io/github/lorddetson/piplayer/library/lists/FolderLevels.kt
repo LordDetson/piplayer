@@ -1,6 +1,7 @@
 package io.github.lorddetson.piplayer.library.lists
 
 import io.github.lorddetson.piplayer.identification.text.TextNormalizer
+import io.github.lorddetson.piplayer.library.db.FolderKey
 import io.github.lorddetson.piplayer.library.search.SearchTerms
 import io.github.lorddetson.piplayer.library.sort.Sections
 import io.github.lorddetson.piplayer.library.sort.SortKey
@@ -22,7 +23,7 @@ data class TopLevel(val volumeLevel: Boolean, val folder: Pair<String, String>?,
  */
 class FolderLevels(folders: List<FolderSongs>) {
 
-    private class Node(val volume: String, val path: String) {
+    private inner class Node(val volume: String, val path: String) {
         var own = 0
         var total = 0
         val children = HashMap<String, Node>()
@@ -33,7 +34,7 @@ class FolderLevels(folders: List<FolderSongs>) {
         val glued: String by lazy(LazyThreadSafetyMode.NONE) { searchKey.replace(" ", "") }
 
         /** The collator's key of the name, which levels sort by (docs/library.md §11.1). */
-        val sortKey: SortKey by lazy(LazyThreadSafetyMode.NONE) { SortKeys.of(name) }
+        val sortKey: SortKey by lazy(LazyThreadSafetyMode.NONE) { collation.key(name) }
         val sorted: List<Node> by lazy(LazyThreadSafetyMode.NONE) {
             children.values.sortedWith(compareBy<Node> { it.sortKey }.thenBy { it.path })
         }
@@ -85,6 +86,26 @@ class FolderLevels(folders: List<FolderSongs>) {
 
     fun contains(volume: String, relativePath: String): Boolean = find(volume, relativePath) != null
 
+    /** The Folders tab's expand/collapse view, with the same top level and sibling ordering as the levels view. */
+    internal fun tree(reversed: Boolean = false, top: TopLevel = this.top()): FolderTree {
+        val first = if (top.folder == null) {
+            top.entries.map { roots.getValue(it.volume) }
+        } else {
+            sortedChildren(roots.getValue(top.folder.first))
+        }
+        val pending = ArrayDeque(first)
+        val adjacency = HashMap<FolderKey, List<FolderEntry>>()
+        while (pending.isNotEmpty()) {
+            val node = pending.removeLast()
+            if (node.children.isEmpty()) continue
+            val siblings = sortedChildren(node)
+            val ordered = if (reversed) siblings.asReversed() else siblings
+            adjacency[FolderKey(node.volume, node.path)] = ordered.map { it.entry() }
+            pending.addAll(siblings)
+        }
+        return FolderTree(if (reversed) top.entries.asReversed() else top.entries, adjacency)
+    }
+
     /** The visible songs right in a folder. */
     fun ownSongs(volume: String, relativePath: String): Int = find(volume, relativePath)?.own ?: 0
 
@@ -131,7 +152,8 @@ class FolderLevels(folders: List<FolderSongs>) {
 
     private fun Node.entry() = FolderEntry(volume, path, name, total, Sections.letter(sortKey, buckets))
 
-    private val buckets by lazy(LazyThreadSafetyMode.NONE) { SortKeys.current().buckets }
+    private val collation by lazy(LazyThreadSafetyMode.NONE) { SortKeys.current() }
+    private val buckets get() = collation.buckets
 
     companion object {
         const val PRIMARY = "external_primary"

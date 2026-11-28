@@ -69,6 +69,21 @@ PiPlayer still reads configuration version 1. The standalone theme package keeps
 carries the built-in components of a layout. Use the full PiPlayer configuration to move custom tabs and
 their layout entries together.
 
+The selection menu in an open song list can add selected tracks to the queue or replace it. Both commands
+take the selected rows in visible list order. If a custom playlist has repeated files, the first selected
+occurrence of each file becomes a queue item. Tapping one row to start the complete displayed playlist
+preserves repeats and starts at that row. Changing tabs or opening a different folder ends the song selection.
+
+### Folder presentation
+
+The Folders tab offers Levels and Tree. Levels keeps the existing list or grid and opens one folder level at
+a time. Tree lays out an expandable hierarchy in a single column. The expand control changes only that branch.
+The folder row opens its own song list. Root songs and folder queue actions are available in both presentations.
+Search shows matching paths as a list and clearing it returns to the tree at the previous expansion state.
+
+Configuration version 3 adds `library.foldersMode` with `levels` and `tree` values. An omitted field keeps the
+target's mode. PiPlayer still reads versions 1 and 2. Expanded branches are screen state and stay out of exports.
+
 ## Rendering model
 
 PiPlayer renders its own Compose components. The appearance model selects app-defined component identifiers, their

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="folders_mode_title">Вид папок</string>
+    <string name="folders_mode_levels">Уровни</string>
+    <string name="folders_mode_tree">Дерево</string>
+    <string name="folder_branch_expanded">Развёрнуто</string>
+    <string name="folder_branch_collapsed">Свёрнуто</string>
+    <string name="folder_branch_expand">Развернуть папку</string>
+    <string name="folder_branch_collapse">Свернуть папку</string>
+</resources>

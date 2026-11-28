@@ -230,6 +230,7 @@ private fun ConfigurationChangeRow(change: ConfigurationChange, themeNames: Map<
         "library.showRecordings" -> stringResource(R.string.settings_show_recordings)
         "library.minLengthSeconds" -> stringResource(R.string.settings_min_length)
         "library.legacyEncodingId" -> stringResource(R.string.settings_legacy_encoding)
+        "library.foldersMode" -> stringResource(R.string.folders_mode_title)
         "tagWriting.id3v1" -> stringResource(R.string.tag_writing_id3v1)
         "tagWriting.cover" -> stringResource(R.string.tag_writing_cover)
         "sleepTimer.hours" -> stringResource(R.string.timer_hours)
@@ -354,6 +355,8 @@ private fun configurationScalar(
             else stringResource(R.string.settings_min_length_value, content.toInt())
         path == "library.legacyEncodingId" && content == "automatic" ->
             stringResource(R.string.settings_legacy_encoding_automatic)
+        path == "library.foldersMode" ->
+            stringResource(if (content == "tree") R.string.folders_mode_tree else R.string.folders_mode_levels)
         path == "tagWriting.id3v1" -> Id3v1WritePolicy.entries.firstOrNull { it.name.equals(content, ignoreCase = true) }
             ?.let { stringResource(it.label()) } ?: content
         path == "tagWriting.cover" -> TagCoverPreset.entries.firstOrNull { it.name.equals(content, ignoreCase = true) }

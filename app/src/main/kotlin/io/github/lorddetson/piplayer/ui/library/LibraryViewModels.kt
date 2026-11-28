@@ -11,11 +11,14 @@ import io.github.lorddetson.piplayer.library.lists.AlbumGroup
 import io.github.lorddetson.piplayer.library.lists.AlbumSort
 import io.github.lorddetson.piplayer.library.lists.ArtistGroup
 import io.github.lorddetson.piplayer.library.lists.ArtistSort
+import io.github.lorddetson.piplayer.library.lists.FolderBranch
 import io.github.lorddetson.piplayer.library.lists.FolderEntry
+import io.github.lorddetson.piplayer.library.lists.FolderTree
 import io.github.lorddetson.piplayer.library.lists.GenreGroup
 import io.github.lorddetson.piplayer.library.lists.GenreSort
 import io.github.lorddetson.piplayer.library.lists.LibraryLists
 import io.github.lorddetson.piplayer.library.songs.SongList
+import io.github.lorddetson.piplayer.settings.FoldersMode
 import io.github.lorddetson.piplayer.settings.LibrarySettings
 import io.github.lorddetson.piplayer.settings.ListName
 import io.github.lorddetson.piplayer.settings.ListOrder
@@ -29,8 +32,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -198,23 +204,83 @@ class ArtistPageViewModel(application: Application, private val key: String) : G
  * A level of folders: the subfolders of [folder] (or the volumes at the top, when there are more than one), or with a
  * search every matching folder below it. [folder] is null at a top of volumes and for a folder that is gone ([exists]).
  */
-data class FolderPage(val folder: FolderKey?, val exists: Boolean, val entries: List<FolderEntry>, val searching: Boolean)
+internal data class FolderPage(
+    val folder: FolderKey?,
+    val exists: Boolean,
+    val entries: List<FolderEntry>,
+    val searching: Boolean,
+    val branches: List<FolderBranch>? = null,
+    val mode: FoldersMode = FoldersMode.LEVELS,
+)
+
+/** The sorted graph is needed only when the Folders tab presents this snapshot as a tree. */
+internal class FolderSnapshot(val level: FolderPage, private val graph: Lazy<FolderTree>? = null) {
+    fun present(mode: FoldersMode, expanded: Set<FolderKey>): FolderPage {
+        if (mode == FoldersMode.LEVELS) return level
+        val branches = graph?.value?.visible(expanded)
+        return level.copy(
+            entries = branches?.map(FolderBranch::entry) ?: level.entries,
+            branches = branches,
+            mode = mode,
+        )
+    }
+}
 
 /** The Folders tab when [folder] is null, otherwise a folder page (docs/library.md §6.1). */
-class FolderPageViewModel(application: Application, private val folder: FolderKey?) :
-    GroupsViewModel<FolderPage>(application, ListName.FOLDERS) {
+internal class FolderPageViewModel(application: Application, private val folder: FolderKey?) :
+    GroupsViewModel<FolderSnapshot>(application, ListName.FOLDERS) {
 
-    override fun read(lists: LibraryLists, order: ListOrder, search: String): FolderPage {
+    private val sorts = ListSorts(application)
+    val foldersMode = sorts.foldersMode.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FoldersMode.LEVELS)
+    private val expandedFolders = MutableStateFlow(emptySet<FolderKey>())
+
+    /** The tab's visible rows, reprojected from cached adjacency without reading the library when a branch is toggled. */
+    val displayed: StateFlow<GroupsState<FolderPage>> = (if (folder == null) {
+        combine(state, foldersMode, expandedFolders) { source, mode, expanded ->
+            when (source) {
+                GroupsState.Loading -> GroupsState.Loading
+                is GroupsState.Loaded -> GroupsState.Loaded(source.value.present(mode, expanded))
+            }
+        }.distinctUntilChanged().flowOn(Dispatchers.Default)
+    } else {
+        state.map { source ->
+            when (source) {
+                GroupsState.Loading -> GroupsState.Loading
+                is GroupsState.Loaded -> GroupsState.Loaded(source.value.level)
+            }
+        }
+    }).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), GroupsState.Loading)
+
+    fun setFoldersMode(mode: FoldersMode) {
+        viewModelScope.launch { sorts.setFoldersMode(mode) }
+    }
+
+    fun toggleBranch(key: FolderKey) {
+        expandedFolders.update { expanded -> if (key in expanded) expanded - key else expanded + key }
+    }
+
+    override fun read(lists: LibraryLists, order: ListOrder, search: String): FolderSnapshot {
         val levels = lists.folders()
-        val at = folder ?: levels.top().folder?.let { (volume, path) -> FolderKey(volume, path) }
+        val top = if (folder == null) levels.top() else null
+        val at = folder ?: top?.folder?.let { (volume, path) -> FolderKey(volume, path) }
         if (search.isNotEmpty()) {
             val found = levels.search(search).filter { entry ->
                 at == null || (entry.volume == at.volume && entry.relativePath.startsWith(at.relativePath))
             }
-            return FolderPage(at, exists = at == null || levels.contains(at.volume, at.relativePath), found, searching = true)
+            return FolderSnapshot(FolderPage(
+                at, exists = at == null || levels.contains(at.volume, at.relativePath), found, searching = true,
+            ))
         }
-        if (at == null) return FolderPage(null, exists = true, levels.top().entries.let { if (order.reversed) it.reversed() else it }, false)
-        val exists = levels.contains(at.volume, at.relativePath) || (folder == null)
-        return FolderPage(at, exists, levels.children(at.volume, at.relativePath, order.reversed), searching = false)
+        if (top != null) {
+            val entries = if (order.reversed) top.entries.asReversed() else top.entries
+            return FolderSnapshot(FolderPage(at, exists = true, entries, searching = false), graph = lazy {
+                levels.tree(order.reversed, top)
+            })
+        }
+        checkNotNull(at)
+        return FolderSnapshot(FolderPage(
+            at, levels.contains(at.volume, at.relativePath), levels.children(at.volume, at.relativePath, order.reversed),
+            searching = false,
+        ))
     }
 }

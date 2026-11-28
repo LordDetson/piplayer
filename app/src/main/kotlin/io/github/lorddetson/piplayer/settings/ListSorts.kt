@@ -38,6 +38,15 @@ enum class ListName(val id: String, val fields: List<String>, val offersGrid: Bo
 /** A list's chosen order: one of its [ListName.fields], and whether it is reversed. */
 data class ListOrder(val field: String, val reversed: Boolean = false)
 
+internal enum class FoldersMode(val stored: String) {
+    LEVELS("levels"),
+    TREE("tree");
+
+    companion object {
+        fun fromStored(value: String?): FoldersMode? = entries.firstOrNull { it.stored == value }
+    }
+}
+
 /**
  * The order of each kind of list and the choice of list or grid, kept in the `settings` file that goes into backups
  * (docs/library.md §3.2, §6.3, §11.3).
@@ -64,9 +73,16 @@ class ListSorts(context: Context) {
         SettingsFiles.edit(file) { it[gridKey(list)] = grid }
     }
 
-    /** Back to the default order of every list. */
+    internal val foldersMode: Flow<FoldersMode> = file.data.map(::foldersModeOf).distinctUntilChanged()
+
+    internal suspend fun setFoldersMode(mode: FoldersMode) {
+        SettingsFiles.edit(file) { it[FOLDERS_MODE] = mode.stored }
+    }
+
+    /** Back to the default order and presentation of every list. */
     suspend fun clear() {
         SettingsFiles.edit(file) { preferences ->
+            preferences.remove(FOLDERS_MODE)
             for (list in ListName.entries) {
                 preferences.remove(fieldKey(list))
                 preferences.remove(reversedKey(list))
@@ -76,6 +92,11 @@ class ListSorts(context: Context) {
     }
 
     companion object {
+        internal val FOLDERS_MODE = stringPreferencesKey("folders_mode")
+
+        internal fun foldersModeOf(preferences: Preferences): FoldersMode =
+            FoldersMode.fromStored(preferences[FOLDERS_MODE]) ?: FoldersMode.LEVELS
+
         /** The order of [list] in [preferences]; a field a later version no longer offers falls back to the default. */
         internal fun orderOf(preferences: Preferences, list: ListName): ListOrder {
             val field = preferences[fieldKey(list)]?.takeIf { it in list.fields } ?: list.defaultField
