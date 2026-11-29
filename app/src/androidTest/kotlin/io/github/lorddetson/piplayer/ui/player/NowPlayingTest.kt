@@ -25,6 +25,7 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasTestTag
@@ -121,6 +122,11 @@ class NowPlayingTest {
 
     private fun hasClickLabel(label: String) =
         SemanticsMatcher("click label \"$label\"") { it.config.getOrNull(SemanticsActions.OnClick)?.label == label }
+
+    private fun hasCustomizeAction() = SemanticsMatcher("labeled customize action") {
+        val action = it.config.getOrNull(SemanticsActions.OnLongClick)
+        action?.label == text(R.string.player_element_customize) && action.action != null
+    }
 
     @Test
     fun stockTrackTitleStillOpensItsContextMenuOnHold() = checkStockContext("Halo")
@@ -337,6 +343,76 @@ class NowPlayingTest {
         assertThat(compose.runOnUiThread { player.playWhenReady }).isTrue()
         assertThat(compose.runOnUiThread { player.calls }).isEmpty()
     }
+
+    @Test
+    fun theNamedPlayPauseButtonOpensCustomizationWithoutPausing() =
+        withStockPlayerTheme(context, "now_playing_panel_", "ui_canvas_") {
+            val player = show(playing = true)
+            val pause = compose.onNodeWithContentDescription(text(R.string.player_pause)).performScrollTo()
+
+            pause.assert(hasClickAction()).assert(hasCustomizeAction()).performSemanticsAction(SemanticsActions.OnLongClick)
+
+            compose.onNodeWithTag("player_element_move").assertIsDisplayed()
+            assertThat(compose.runOnUiThread { player.playWhenReady }).isTrue()
+            assertThat(compose.runOnUiThread { player.calls.toList() }).isEmpty()
+        }
+
+    @Test
+    fun theNamedSeekSliderOpensCustomizationWithoutSeeking() =
+        withStockPlayerTheme(context, "now_playing_panel_", "ui_canvas_") {
+            val player = show(playing = true, layout = NowPlayingLayout.EXPANDED)
+            val slider = compose.onNode(hasContentDescription(text(R.string.player_position)) and hasTestTag(PlayerTags.SEEK_BAR))
+                .performScrollTo()
+
+            slider.assert(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress)).assert(hasCustomizeAction())
+                .performSemanticsAction(SemanticsActions.OnLongClick)
+
+            compose.onNodeWithTag("player_element_move").assertIsDisplayed()
+            assertThat(compose.runOnUiThread { player.calls.toList() }).isEmpty()
+        }
+
+    @Test
+    fun aDisabledSeekSliderKeepsCustomizationOnItsEnabledStockSlot() =
+        withStockPlayerTheme(context, "now_playing_panel_", "ui_canvas_") {
+            val player = show(listOf(TestSong("Unknown duration")), layout = NowPlayingLayout.EXPANDED)
+            val seek = hasContentDescription(text(R.string.player_position)) and hasTestTag(PlayerTags.SEEK_BAR)
+            compose.onNode(seek).performScrollTo().assertIsNotEnabled()
+
+            compose.onNode(hasAnyDescendant(seek) and hasCustomizeAction(), useUnmergedTree = true)
+                .assertIsEnabled()
+                .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ContentDescription))
+                .performSemanticsAction(SemanticsActions.OnLongClick)
+
+            compose.onNodeWithTag("player_element_move").assertIsDisplayed()
+            assertThat(compose.runOnUiThread { player.calls.toList() }).isEmpty()
+        }
+
+    @Test
+    fun aRemappedPlayPauseHoldKeepsTheAssignedTouchAction() =
+        withStockPlayerTheme(context, "now_playing_panel_", "ui_canvas_") {
+            val surface = UiSurface.NOW_PLAYING
+            val playPause = "now:play_pause"
+            val assignedHold = stockGesture(playPause, UiBuiltInGesture.LONG_PRESS, UiGestureAction(UiGestureActionId.OPEN_QUEUE))
+            val movedMenu = stockGesture(
+                playPause, UiBuiltInGesture.DOUBLE_TAP, UiGestureAction(UiGestureActionId.CONTEXT_MENU, targetId = playPause),
+            )
+            val profile = UiGestureProfile().editSurface(surface, UiSurfaceGestures().assign(assignedHold).assign(movedMenu))
+            runBlocking {
+                SettingsFiles.edit(SettingsFiles.settings(context)) {
+                    UiCanvasSettings.store(it, ThemeMode.SYSTEM.stored, UiThemeCanvases(emptyMap(), profile))
+                }
+            }
+            var queueOpened = false
+            val player = show(playing = true, onOpenQueue = { queueOpened = true })
+            val pause = compose.onNodeWithContentDescription(text(R.string.player_pause)).performScrollTo()
+
+            pause.assert(hasClickAction()).assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnLongClick))
+                .performTouchInput { longClick() }
+
+            assertThat(queueOpened).isTrue()
+            compose.onNodeWithTag("player_element_move").assertDoesNotExist()
+            assertThat(compose.runOnUiThread { player.calls.toList() }).isEmpty()
+        }
 
     @Test
     fun draggingSeeksAndHoldingOpensTheProgressMenuWithoutSeeking() = withStockPlayerTheme(context, "now_playing_panel_") {

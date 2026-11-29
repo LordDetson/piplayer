@@ -3,6 +3,7 @@ package io.github.lorddetson.piplayer.ui.settings
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
@@ -15,6 +16,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -33,6 +36,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.lorddetson.piplayer.R
 import io.github.lorddetson.piplayer.TestFiles
 import io.github.lorddetson.piplayer.settings.AppearanceSettings
 import io.github.lorddetson.piplayer.settings.BottomDestination
@@ -53,6 +57,7 @@ import io.github.lorddetson.piplayer.settings.librarytabs.LibraryTabsSettings
 import io.github.lorddetson.piplayer.ui.theme.PiPlayerTheme
 import java.io.File
 import java.nio.file.Files
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.flow.first
@@ -205,6 +210,32 @@ class ThemePackageScreenTest {
         await("theme_package_error")
         assertThat(settings.read().theme).isEqualTo(ThemeMode.SYSTEM)
         assertThat(settings.read().customTheme).isNull()
+    }
+
+    @Test
+    fun anOversizedModernThemeShowsTheSizeErrorInEnglishAndRussian() {
+        val modernPackage = """{"version":6,"name":"Test","base":"system","canvases":{"panels":{}}}"""
+        packageFile.writeText(modernPackage.padEnd(ThemePackageCodec.MAX_BYTES + 1, ' '))
+
+        importPackage()
+
+        await("theme_package_error")
+        compose.onNodeWithTag("theme_package_error").performScrollTo().assertIsDisplayed()
+            .assertTextEquals(compose.activity.getString(R.string.theme_package_too_large))
+        compose.onNodeWithTag("theme_package_preview").assertDoesNotExist()
+        assertThat(settings.read().theme).isEqualTo(ThemeMode.SYSTEM)
+        assertThat(settings.read().customTheme).isNull()
+
+        val translations = mapOf(
+            Locale.ENGLISH to "This theme package is too large.",
+            Locale.forLanguageTag("ru") to "Пакет темы слишком большой.",
+        )
+        for ((locale, expected) in translations) {
+            val configuration = Configuration(context.resources.configuration).apply { setLocale(locale) }
+            val localized = context.createConfigurationContext(configuration)
+            assertThat(localized.getString(R.string.theme_package_too_large)).describedAs(locale.toLanguageTag())
+                .isEqualTo(expected)
+        }
     }
 
     @Test

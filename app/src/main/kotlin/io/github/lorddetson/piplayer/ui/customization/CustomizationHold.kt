@@ -18,6 +18,14 @@ import io.github.lorddetson.piplayer.R
 /** Observe the hold before the child button or slider sees it. Leave taps and drags to that child. */
 @Composable
 internal fun Modifier.customizeOnHold(onHold: () -> Unit): Modifier {
+    val hold = customizationHold(onHold)
+    return then(hold.action).then(hold.touch)
+}
+
+internal class CustomizationHold(val action: Modifier, val touch: Modifier)
+
+@Composable
+internal fun customizationHold(onHold: () -> Unit): CustomizationHold {
     val label = stringResource(R.string.player_element_customize)
     val haptic = LocalHapticFeedback.current
     val owner = LocalUiGestureRuntime.current?.owner
@@ -25,7 +33,13 @@ internal fun Modifier.customizeOnHold(onHold: () -> Unit): Modifier {
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         onHold()
     }
-    return semantics { onLongClick(label) { open(); true } }.pointerInput(owner) {
+    val action = Modifier.semantics {
+        onLongClick(label) {
+            open()
+            true
+        }
+    }
+    val touch = Modifier.pointerInput(owner) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             val held = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
@@ -45,4 +59,5 @@ internal fun Modifier.customizeOnHold(onHold: () -> Unit): Modifier {
             }
         }
     }
+    return CustomizationHold(action, touch)
 }

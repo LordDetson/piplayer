@@ -223,7 +223,7 @@ fun NowPlaying(
                 Spacer(Modifier.height(4.dp))
                 AudioFormatReadout(format, split)
             }
-            NowPlayingElement.SEEK -> SeekBar(player, press.fillMaxWidth().then(protectedTouch))
+            NowPlayingElement.SEEK -> SeekBar(player, Modifier.fillMaxWidth().then(protectedTouch), sliderModifier = press)
             else -> error("Expected a track content component")
         }
     }
@@ -635,7 +635,7 @@ private fun selectedAudioFormat(tracks: Tracks): Format? =
  */
 @OptIn(UnstableApi::class)
 @Composable
-private fun SeekBar(player: Player?, modifier: Modifier = Modifier) {
+private fun SeekBar(player: Player?, modifier: Modifier, sliderModifier: Modifier) {
     var widthPx by remember { mutableIntStateOf(0) }
     val time = rememberProgressInterval(player, tickIntervalMs = 1_000)
     val progress = rememberProgressTicks(player, progressTicks(widthPx, time.durationMs))
@@ -662,7 +662,7 @@ private fun SeekBar(player: Player?, modifier: Modifier = Modifier) {
                 thumbColor = UiControlColor(sliderColors.thumbColor),
                 activeTrackColor = UiControlColor(sliderColors.activeTrackColor),
             ),
-            modifier = Modifier
+            modifier = sliderModifier
                 .fillMaxWidth()
                 .onSizeChanged { widthPx = it.width }
                 .testTag(PlayerTags.SEEK_BAR)

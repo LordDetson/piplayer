@@ -77,8 +77,9 @@ internal fun PlayerElement(
     key(editor.themeId, element) {
         var menu by remember { mutableStateOf<PanelMenuPage?>(null) }
         val openMenu: (() -> Unit)? = if (editor.themeId == null) null else { { menu = PanelMenuPage.ACTIONS } }
-        StockUiSlot(element.canvasId, modifier, onClick = onClick, onHold = openMenu) {
-            content(Modifier)
+        val interactive = element == NowPlayingElement.SEEK || !element.fits(NowPlayingRow.CONTENT)
+        StockUiSlot(element.canvasId, modifier, onClick = onClick, onHold = openMenu, holdSemanticsOnContent = interactive) { holdAction ->
+            content(holdAction)
             if (menu != null) {
                 val visible = NowPlayingRow.entries.filter(element::fits).flatMap(editor::shown).map { it.id }
                 val rows = editor.destinations(element)

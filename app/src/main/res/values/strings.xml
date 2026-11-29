@@ -131,7 +131,7 @@
     <string name="theme_package_undo">Undo theme import</string>
     <string name="theme_package_invalid">This theme package is invalid.</string>
     <string name="theme_package_version">This theme package needs a different version of PiPlayer.</string>
-    <string name="theme_package_too_large">This theme package exceeds the 32 KB limit.</string>
+    <string name="theme_package_too_large">This theme package is too large.</string>
     <string name="theme_package_open_failed">Couldn’t open the theme package.</string>
     <string name="theme_package_exported">Theme package exported.</string>
     <string name="theme_package_export_failed">Couldn’t save the theme package.</string>

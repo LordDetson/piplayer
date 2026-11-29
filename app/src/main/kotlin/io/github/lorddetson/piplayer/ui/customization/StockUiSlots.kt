@@ -75,6 +75,18 @@ internal fun StockUiSlot(
     onHold: (() -> Unit)? = null,
     externalHold: Boolean = false,
     content: @Composable () -> Unit,
+) = StockUiSlot(id, modifier, owner, onClick, onHold, externalHold, holdSemanticsOnContent = false) { content() }
+
+@Composable
+internal fun StockUiSlot(
+    id: String,
+    modifier: Modifier = Modifier,
+    owner: StockUiSlots? = LocalStockUiSlots.current,
+    onClick: (() -> Unit)? = null,
+    onHold: (() -> Unit)? = null,
+    externalHold: Boolean = false,
+    holdSemanticsOnContent: Boolean,
+    content: @Composable (Modifier) -> Unit,
 ) {
     val runtime = owner?.gestureRuntime?.takeUnless { it.surface == io.github.lorddetson.piplayer.settings.UiSurface.LIBRARY_WORKSPACE &&
         (id.startsWith("tab:") || id.startsWith("library:")) } ?: uiGestureRuntimeForStock(id)
@@ -85,18 +97,21 @@ internal fun StockUiSlot(
     val hold = onHold
     val input = if (masked) Modifier else Modifier.uiGestureTarget(id, runtime, onClick, hold, preserveMovement = workspace)
     val nativeHold = if (!masked && !externalHold && hold != null && stockHoldUsesNative(id, runtime)) {
-        Modifier.customizeOnHold(onHold = hold)
-    } else Modifier
+        customizationHold(hold)
+    } else null
+    // A disabled control cannot expose actions to Android accessibility. Keep the slot action available.
+    val holdAction = nativeHold?.action ?: Modifier
+    val slotHold = holdAction.then(nativeHold?.touch ?: Modifier)
     val decoration = if (masked && size == IntSize.Zero) {
         Modifier.graphicsLayer { alpha = 0f }.clearAndSetSemantics {}
     } else Modifier
-    Box(modifier.recordStockUiSlot(id, owner).onSizeChanged { size = it }.then(input).then(nativeHold).then(decoration)) {
+    Box(modifier.recordStockUiSlot(id, owner).onSizeChanged { size = it }.then(input).then(slotHold).then(decoration)) {
         if (masked && size != IntSize.Zero) {
             with(LocalDensity.current) { Spacer(Modifier.size(size.width.toDp(), size.height.toDp())) }
         } else {
             CompositionLocalProvider(
                 LocalUiGestureAncestors provides (ancestors + listOfNotNull(runtime?.let { it to id })),
-            ) { content() }
+            ) { content(if (holdSemanticsOnContent) holdAction else Modifier) }
         }
     }
 }

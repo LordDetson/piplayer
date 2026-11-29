@@ -46,6 +46,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -277,14 +280,18 @@ internal fun SettingsScaffold(
     title: String,
     onBack: () -> Unit,
     snackbarHost: @Composable () -> Unit = {},
+    announcePane: Boolean = false,
     content: @Composable (PaddingValues) -> Unit,
 ) {
+    val pane = if (announcePane) Modifier.semantics { paneTitle = title } else Modifier
+    val titleSemantics = if (announcePane) Modifier.semantics { heading() } else Modifier
     Scaffold(
+        modifier = pane,
         contentColor = MaterialTheme.colorScheme.onBackground,
         snackbarHost = snackbarHost,
         topBar = {
             TopAppBar(
-                title = { Text(title, modifier = Modifier.testTag(SettingsTags.TITLE)) },
+                title = { Text(title, modifier = titleSemantics.testTag(SettingsTags.TITLE)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(painterResource(R.drawable.ic_back), stringResource(R.string.settings_back))

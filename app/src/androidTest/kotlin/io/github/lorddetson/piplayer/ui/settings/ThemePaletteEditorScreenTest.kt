@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.datastore.preferences.core.Preferences
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -24,6 +25,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -267,6 +269,27 @@ class ThemePaletteEditorScreenTest {
         assertThat(settings.read().theme).isEqualTo(ThemeMode.DARK)
         assertThat(runBlocking { CustomThemesSettings(context).state.first().themes })
             .noneMatch { it.name == "Stale palette draft" }
+    }
+
+    @Test
+    fun theThemeEditorAnnouncesItsOwnPaneUntilItCloses() {
+        val pane = compose.onNode(SemanticsMatcher.expectValue(
+            SemanticsProperties.PaneTitle, context.getString(R.string.theme_editor_title),
+        ))
+        pane.assertDoesNotExist()
+
+        openEditor()
+        pane.assertIsDisplayed()
+
+        node("cancel").performClick()
+        pane.assertDoesNotExist()
+    }
+
+    @Test
+    fun theThemeEditorTitleIsAHeading() {
+        openEditor()
+
+        compose.onNodeWithText(context.getString(R.string.theme_editor_title)).assert(isHeading())
     }
 
     @Test

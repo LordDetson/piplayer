@@ -34,7 +34,7 @@ import io.github.lorddetson.piplayer.ui.theme.PiPlayerTheme
 internal fun ThemeEditor(draft: ThemeEditorDraft, viewModel: SettingsViewModel) {
     BackHandler(onBack = viewModel::dismissThemeEditor)
     PiPlayerTheme(mode = draft.source.theme) {
-        SettingsScaffold(stringResource(R.string.theme_editor_title), viewModel::dismissThemeEditor) { padding ->
+        SettingsScaffold(stringResource(R.string.theme_editor_title), viewModel::dismissThemeEditor, announcePane = true) { padding ->
             Column(Modifier.padding(padding).fillMaxSize().imePadding()) {
                 Column(
                     Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
