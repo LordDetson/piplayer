@@ -77,6 +77,9 @@ class PlaybackSessionCallback(
     private val onRestoreFinished: (mediaId: String, progress: ListenProgress, durationMs: Long?) -> Unit = { _, _, _ -> },
     /** The restored item moved from its end back to its own start: a new playback of it (docs/playback.md §4.3.1). */
     onReplay: () -> Unit = {},
+    private val onPlaybackOptions: (Bundle) -> ListenableFuture<SessionResult> = {
+        Futures.immediateFuture(SessionResult(SessionError.ERROR_INVALID_STATE))
+    },
     private val onQueueRequest: (QueueState?) -> Unit,
 ) : MediaLibrarySession.Callback, SessionPlayer.Edits {
 
@@ -193,7 +196,7 @@ class PlaybackSessionCallback(
                 .apply { if (!holdsAudioPermission(controller)) remove(Player.COMMAND_GET_TIMELINE) }
                 .build()
         }
-        val ownScreen = fromPiPlayer && !session.isMediaNotificationController(controller)
+        val ownScreen = isOwnScreen(session, controller)
         val sessionCommands = if (ownScreen) {
             ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
                 .add(RESTORE_COMMAND)
@@ -207,6 +210,7 @@ class PlaybackSessionCallback(
                 .add(PLAY_SONGS_COMMAND)
                 .add(REMOVE_FROM_QUEUE_ENTRIES_COMMAND)
                 .add(SNIPPET_HOLD_COMMAND)
+                .add(PlaybackOptionChange.COMMAND)
                 .build()
         } else {
             ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS
@@ -217,6 +221,9 @@ class PlaybackSessionCallback(
             .apply { if (ownScreen) setSessionExtras(controls.extras()) }
             .build()
     }
+
+    private fun isOwnScreen(session: MediaSession, controller: MediaSession.ControllerInfo): Boolean =
+        controller.uid == Process.myUid() && !session.isMediaNotificationController(controller)
 
     override fun onGetLibraryRoot(
         session: MediaLibrarySession,
@@ -529,7 +536,7 @@ class PlaybackSessionCallback(
         args: Bundle,
         progressReporter: MediaSession.ProgressReporter?,
     ): ListenableFuture<SessionResult> {
-        val mayControl = controller.uid == Process.myUid() && !session.isMediaNotificationController(controller)
+        val mayControl = isOwnScreen(session, controller)
         return when {
             customCommand.customAction == RESTORE_ACTION && mayControl -> restorePaused(session)
             customCommand.customAction == OPEN_ACTION && mayControl -> openFiles(session, args)
@@ -547,6 +554,7 @@ class PlaybackSessionCallback(
             customCommand.customAction == MOVE_IN_QUEUE_ACTION && mayControl -> Futures.immediateFuture(moveInQueue(args))
             customCommand.customAction == PLAY_SONGS_ACTION && mayControl -> playSongs(args)
             customCommand.customAction == REMOVE_FROM_QUEUE_ENTRIES_ACTION && mayControl -> Futures.immediateFuture(removeEntries(args))
+            customCommand.customAction == PlaybackOptionChange.ACTION && mayControl -> onPlaybackOptions(args)
             customCommand.customAction == SNIPPET_HOLD_ACTION && mayControl -> {
                 snippetHold(controller, args.getBoolean(EXTRA_HELD), args.getBoolean(EXTRA_RESUME))
                 Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))

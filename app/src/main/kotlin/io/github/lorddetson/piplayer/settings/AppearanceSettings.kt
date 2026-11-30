@@ -25,6 +25,8 @@ data class Appearance(
     val nowPlayingLayout: NowPlayingLayout,
     val customTheme: CustomTheme? = null,
     val nowPlayingMoodBackground: Boolean = true,
+    val shapes: ThemeShapes = ThemeShapes(),
+    val libraryRows: LibraryRowOptions = LibraryRowOptions(),
 ) {
     internal val themeId: String get() = customTheme?.id ?: theme.stored
 }
@@ -91,6 +93,8 @@ class AppearanceSettings internal constructor(
             miniPlayer = miniPlayerPanels.stateOf(preferences).panel,
             navigation = bottomNavigationLayouts.stateOf(preferences).panel,
             canvases = UiCanvasSettings.layoutsOf(preferences).takeUnless(UiThemeCanvases::isEmpty),
+            shapes = current.shapes.takeUnless(ThemeShapes::isStock),
+            libraryRows = current.libraryRows.takeUnless { it.hidden.isEmpty() },
         )
     }
 
@@ -107,9 +111,13 @@ class AppearanceSettings internal constructor(
         miniPlayer: MiniPlayerPanel? = null,
         navigation: BottomNavigationLayout? = null,
         canvases: UiThemeCanvases? = null,
+        shapes: ThemeShapes? = null,
+        libraryRows: LibraryRowOptions? = null,
     ): ThemeApplyResult = withContext(Dispatchers.IO) {
         if (!CustomThemesSettings.isValid(theme) || canvases?.isValid == false) return@withContext ThemeApplyResult.InvalidTheme
-        val imported = ThemePackage(theme.name, theme.base, theme.palette, layout, panel, player, miniPlayer, navigation, canvases)
+        val imported = ThemePackage(
+            theme.name, theme.base, theme.palette, layout, panel, player, miniPlayer, navigation, canvases, shapes, libraryRows,
+        )
         update(ThemeApplyResult.WriteFailed) { preferences ->
             val previous = CustomThemesSettings.selectedTheme(preferences)?.id
             val candidate = preferences.toMutablePreferences()
@@ -131,24 +139,46 @@ class AppearanceSettings internal constructor(
                 player = imported.player ?: nowPlayingPanels.stateOf(candidate).panel,
                 miniPlayer = imported.miniPlayer ?: miniPlayerPanels.stateOf(candidate).panel,
                 navigation = imported.navigation ?: bottomNavigationLayouts.stateOf(candidate).panel,
+                shapes = imported.shapes,
+                libraryRows = imported.libraryRows,
             )
         ) return false
         return ConfigurationThemes.isValid(candidate, theme.id, allowDormantLibraryGestures = true) &&
             canvases.panels.values.asSequence().iconAssets().distinct().all(canRenderIcon)
     }
 
-    /** Saves a palette and font as a separate theme with the active source's effective layout. */
-    internal suspend fun saveThemeVariant(source: Appearance, theme: CustomTheme): ThemeVariantSave {
+    /** Saves a separate theme with the active source's effective layout. */
+    internal suspend fun saveThemeVariant(
+        source: Appearance,
+        theme: CustomTheme,
+        shapes: ThemeShapes = source.shapes,
+        libraryRows: LibraryRowOptions = source.libraryRows,
+    ): ThemeVariantSave {
         if (theme.base != source.theme || !ThemePackageCodec.validName(theme.name) || !CustomThemesSettings.isValid(theme)) {
             return ThemeVariantSave.INVALID_THEME
         }
         return update(ThemeVariantSave.WRITE_FAILED) { preferences ->
             val active = appearanceOf(preferences)
-            if (active.theme != source.theme || active.customTheme != source.customTheme) {
+            if (active.theme != source.theme || active.customTheme != source.customTheme ||
+                shapes.surface != source.shapes.surface && active.shapes.surface != source.shapes.surface ||
+                shapes.artwork != source.shapes.artwork && active.shapes.artwork != source.shapes.artwork
+            ) {
                 return@update ThemeVariantSave.SOURCE_CHANGED
             }
+            val editedRoles = LibraryRowRole.entries.filter { (it in source.libraryRows.hidden) != (it in libraryRows.hidden) }
+            if (editedRoles.any { (it in source.libraryRows.hidden) != (it in active.libraryRows.hidden) }) {
+                return@update ThemeVariantSave.SOURCE_CHANGED
+            }
+            val variantShapes = ThemeShapes(
+                surface = shapes.surface.takeUnless { it == source.shapes.surface } ?: active.shapes.surface,
+                artwork = shapes.artwork.takeUnless { it == source.shapes.artwork } ?: active.shapes.artwork,
+            )
+            val variantRows = LibraryRowOptions(
+                active.libraryRows.hidden - editedRoles + libraryRows.hidden.intersect(editedRoles.toSet()),
+            )
             val stored = storeThemeWithLayout(
                 preferences, theme, active.nowPlayingLayout, UiCanvasSettings.layoutsOf(preferences),
+                shapes = variantShapes, libraryRows = variantRows,
             )
             if (stored) ThemeVariantSave.SAVED else ThemeVariantSave.INVALID_THEME
         }
@@ -163,6 +193,8 @@ class AppearanceSettings internal constructor(
         player: NowPlayingPanel = nowPlayingPanels.stateOf(preferences).panel,
         miniPlayer: MiniPlayerPanel = miniPlayerPanels.stateOf(preferences).panel,
         navigation: BottomNavigationLayout = bottomNavigationLayouts.stateOf(preferences).panel,
+        shapes: ThemeShapes? = null,
+        libraryRows: LibraryRowOptions? = null,
     ): Boolean {
         if (!CustomThemesSettings.storeTheme(preferences, theme, select = true, replaceExisting = false)) return false
         LibraryTabsSettings.storePanel(preferences, theme.id, panel)
@@ -170,6 +202,8 @@ class AppearanceSettings internal constructor(
         miniPlayerPanels.storePanel(preferences, theme.id, miniPlayer)
         bottomNavigationLayouts.storePanel(preferences, theme.id, navigation)
         UiCanvasSettings.store(preferences, theme.id, canvases)
+        ThemeOptionsSettings.storeShapes(preferences, theme.id, shapes)
+        ThemeOptionsSettings.storeLibraryRows(preferences, theme.id, libraryRows)
         preferences[themeLayoutKey(theme.id)] = layout.stored
         return true
     }
@@ -218,6 +252,8 @@ class AppearanceSettings internal constructor(
                 nowPlayingLayout = layout,
                 customTheme = custom,
                 nowPlayingMoodBackground = preferences[MOOD_BACKGROUND] ?: true,
+                shapes = ThemeOptionsSettings.savedShapes(preferences, themeId) ?: ThemeShapes(),
+                libraryRows = ThemeOptionsSettings.savedLibraryRows(preferences, themeId) ?: LibraryRowOptions(),
             )
         }
     }

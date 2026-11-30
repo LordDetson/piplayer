@@ -5,7 +5,11 @@ import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
+import androidx.media3.session.MediaController
+import io.github.lorddetson.piplayer.playback.PlaybackOptionChange
+import io.github.lorddetson.piplayer.playback.RadioPlayback
 import io.github.lorddetson.piplayer.playback.RepeatModes
+import io.github.lorddetson.piplayer.settings.PlaybackOptions
 import io.github.lorddetson.piplayer.settings.UiGestureAction
 import io.github.lorddetson.piplayer.settings.UiGestureActionId
 
@@ -38,9 +42,9 @@ internal fun performPlaybackGesture(
         UiGestureActionId.VOLUME_DOWN -> player.changeVolume(-0.1f)
         UiGestureActionId.SEEK_FORWARD -> player.seekBy((action.amountSeconds ?: 10).toLong() * 1_000L)
         UiGestureActionId.SEEK_BACKWARD -> player.seekBy((action.amountSeconds ?: 10).toLong() * -1_000L)
-        UiGestureActionId.SPEED_UP -> player.changeSpeed { it + 0.1f }
-        UiGestureActionId.SPEED_DOWN -> player.changeSpeed { it - 0.1f }
-        UiGestureActionId.SPEED_RESET -> player.changeSpeed { 1f }
+        UiGestureActionId.SPEED_UP -> player.changeSpeed(PlaybackOptionChange(speedStep = PlaybackOptionChange.GESTURE_STEP))
+        UiGestureActionId.SPEED_DOWN -> player.changeSpeed(PlaybackOptionChange(speedStep = -PlaybackOptionChange.GESTURE_STEP))
+        UiGestureActionId.SPEED_RESET -> player.changeSpeed(PlaybackOptionChange(speedPercent = PlaybackOptions.NORMAL_SPEED_PERCENT))
         UiGestureActionId.CYCLE_REPEAT -> player.withCommand(Player.COMMAND_SET_REPEAT_MODE) {
             repeatMode = RepeatModes.next(repeatMode)
         }
@@ -78,10 +82,26 @@ private fun Player.changeVolume(delta: Float): Boolean {
     return withCommand(Player.COMMAND_SET_VOLUME) { volume = (volume + delta).coerceIn(0f, 1f) }
 }
 
-private fun Player.changeSpeed(adjust: (Float) -> Float): Boolean =
-    withCommand(Player.COMMAND_SET_SPEED_AND_PITCH) {
-        setPlaybackSpeed(adjust(playbackParameters.speed).coerceIn(0.25f, 3f))
+/** Used by the sheet and gestures on all app surfaces. */
+internal fun MediaController.changePlaybackOptions(change: PlaybackOptionChange): Boolean {
+    if (!canChangePlaybackOptions()) return false
+    sendCustomCommand(PlaybackOptionChange.COMMAND, change.args())
+    return true
+}
+
+internal fun MediaController.canChangePlaybackOptions(): Boolean =
+    isSessionCommandAvailable(PlaybackOptionChange.COMMAND) &&
+        isCommandAvailable(Player.COMMAND_GET_CURRENT_MEDIA_ITEM) &&
+        currentMediaItem?.let { !RadioPlayback.isStation(it.mediaId) } == true
+
+private fun Player.changeSpeed(change: PlaybackOptionChange): Boolean {
+    if (this is MediaController) return changePlaybackOptions(change)
+    return withCommand(Player.COMMAND_SET_SPEED_AND_PITCH) {
+        // Standalone players, such as previews, only have native commands.
+        val speed = change.speedPercent?.let { it / 100f } ?: (playbackParameters.speed + checkNotNull(change.speedStep) / 100f)
+        setPlaybackSpeed(speed.coerceIn(PlaybackOptions.MIN_SPEED_PERCENT / 100f, PlaybackOptions.MAX_SPEED_PERCENT / 100f))
     }
+}
 
 private inline fun Player.withCommand(command: Int, apply: Player.() -> Unit): Boolean {
     if (!isCommandAvailable(command)) return false

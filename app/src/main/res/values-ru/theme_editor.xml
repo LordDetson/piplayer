@@ -17,4 +17,23 @@
     <string name="theme_editor_low_contrast">Низкий контраст текста. Измените его цвет или включите автоматический подбор.</string>
     <string name="theme_editor_source_changed">Активная тема изменилась. Закройте редактор и откройте его снова.</string>
     <string name="theme_editor_save_failed">Не удалось сохранить тему.</string>
+    <string name="theme_editor_shapes">Формы</string>
+    <string name="theme_editor_surface_shape">Форма элементов</string>
+    <string name="theme_editor_artwork_shape">Форма обложек</string>
+    <string name="theme_shape_stock">Стандартная</string>
+    <string name="theme_shape_square">Прямые углы</string>
+    <string name="theme_shape_rounded">Скруглённая</string>
+    <string name="theme_shape_circle">Круг</string>
+    <string name="theme_editor_library_rows">Строки медиатеки</string>
+    <string name="theme_row_artwork">Обложка</string>
+    <string name="theme_row_duration">Длительность</string>
+    <string name="theme_row_year">Год</string>
+    <string name="theme_row_album_count">Количество альбомов</string>
+    <string name="theme_row_track_count">Количество треков</string>
+    <string name="theme_editor_sample_song">Вечерние огни</string>
+    <string name="theme_editor_sample_album">Городские сессии</string>
+    <string name="theme_editor_sample_artist">Северная линия</string>
+    <string name="theme_option_summary">%1$s: %2$s</string>
+    <string name="theme_rows_all_visible">В строках медиатеки видны все сведения</string>
+    <string name="theme_rows_hidden">Скрыто в строках медиатеки: %1$s</string>
 </resources>

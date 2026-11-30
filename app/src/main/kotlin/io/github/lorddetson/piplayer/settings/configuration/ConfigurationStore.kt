@@ -33,7 +33,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 
-internal enum class ConfigurationSection { LANGUAGE, LIBRARY, TAG_WRITING, SLEEP_TIMER, APPEARANCE }
+internal enum class ConfigurationSection { LANGUAGE, LIBRARY, TAG_WRITING, SLEEP_TIMER, PLAYBACK, APPEARANCE }
 
 internal data class ConfigurationChange(
     val section: ConfigurationSection,

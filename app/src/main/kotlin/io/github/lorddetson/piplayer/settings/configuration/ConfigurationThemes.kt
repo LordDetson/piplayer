@@ -12,6 +12,7 @@ import io.github.lorddetson.piplayer.settings.NowPlayingPanelDocument
 import io.github.lorddetson.piplayer.settings.NowPlayingRow
 import io.github.lorddetson.piplayer.settings.ThemeFontSelection
 import io.github.lorddetson.piplayer.settings.ThemeMode
+import io.github.lorddetson.piplayer.settings.ThemeOptionsSettings
 import io.github.lorddetson.piplayer.settings.ThemePalette
 import io.github.lorddetson.piplayer.settings.UiCanvasSettings
 import io.github.lorddetson.piplayer.settings.UiGestureProfile
@@ -143,6 +144,7 @@ internal object ConfigurationThemes {
     fun layoutKeys(themeId: String): List<Preferences.Key<String>> = listOf(
         AppearanceSettings.themeLayoutKey(themeId), LibraryTabsSettings.panelKey(themeId), nowPlayingPanels.key(themeId),
         miniPlayerPanels.key(themeId), bottomNavigationLayouts.key(themeId), UiCanvasSettings.key(themeId),
+        ThemeOptionsSettings.shapesKey(themeId), ThemeOptionsSettings.libraryRowsKey(themeId),
     )
 
     private fun layoutSnapshot(preferences: Preferences, themeId: String): ThemeLayoutPatch {
@@ -155,6 +157,8 @@ internal object ConfigurationThemes {
             navigation = bottomNavigationLayouts.savedPanel(preferences, themeId)?.let(::Explicit),
             canvases = canvases.panels.mapValues { Explicit(it.value) },
             gestures = canvases.gestures.takeUnless(UiGestureProfile::isEmpty)?.let(::Explicit),
+            shapes = ThemeOptionsSettings.savedShapes(preferences, themeId)?.let(::Explicit),
+            libraryRows = ThemeOptionsSettings.savedLibraryRows(preferences, themeId)?.let(::Explicit),
         )
     }
 
@@ -204,6 +208,8 @@ internal object ConfigurationThemes {
         change.player?.takeUnless { it == old.player }?.let { nowPlayingPanels.storePanel(preferences, themeId, it.value) }
         change.miniPlayer?.takeUnless { it == old.miniPlayer }?.let { miniPlayerPanels.storePanel(preferences, themeId, it.value) }
         change.navigation?.takeUnless { it == old.navigation }?.let { bottomNavigationLayouts.storePanel(preferences, themeId, it.value) }
+        change.shapes?.takeUnless { it == old.shapes }?.let { ThemeOptionsSettings.storeShapes(preferences, themeId, it.value) }
+        change.libraryRows?.takeUnless { it == old.libraryRows }?.let { ThemeOptionsSettings.storeLibraryRows(preferences, themeId, it.value) }
 
         if (change.canvases.isEmpty() && change.gestures == null) return true
         val canvasBefore = UiCanvasSettings.savedLayouts(preferences, themeId)

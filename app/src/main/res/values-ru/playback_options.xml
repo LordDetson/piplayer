@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="playback_options_title">Параметры воспроизведения</string>
+    <string name="playback_options_speed">Скорость воспроизведения</string>
+    <string name="playback_options_pitch">Высота тона (в полутонах)</string>
+    <string name="playback_options_skip_silence">Пропускать тишину</string>
+    <string name="playback_options_reset">Сбросить параметры воспроизведения</string>
+</resources>

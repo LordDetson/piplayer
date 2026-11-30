@@ -42,6 +42,10 @@ import io.github.lorddetson.piplayer.identification.fingerprint.PipeTestProvider
 import io.github.lorddetson.piplayer.library.customtabs.CustomTabSourceDraft
 import io.github.lorddetson.piplayer.library.lists.ListKind
 import io.github.lorddetson.piplayer.settings.AppearanceSettings
+import io.github.lorddetson.piplayer.settings.ArtworkShapePreset
+import io.github.lorddetson.piplayer.settings.LibraryRowRole
+import io.github.lorddetson.piplayer.settings.SurfaceShapePreset
+import io.github.lorddetson.piplayer.settings.ThemeOptionsSettings
 import io.github.lorddetson.piplayer.settings.BottomDestination
 import io.github.lorddetson.piplayer.settings.CustomTheme
 import io.github.lorddetson.piplayer.settings.CustomThemesSettings
@@ -85,6 +89,14 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 @OptIn(ExperimentalTestApi::class)
 class ThemePaletteEditorScreenTest {
+    @Test
+    fun opensTheThemeEditorWithShapeAndLibraryRowControls() {
+        openEditor()
+        compose.onNodeWithTag("theme_editor_surface_shape").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("theme_editor_artwork_shape").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("theme_editor_library_row_artwork").performScrollTo().assertIsDisplayed()
+    }
+
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
 
@@ -99,6 +111,10 @@ class ThemePaletteEditorScreenTest {
         runBlocking {
             before = file.data.first()
             settings.setTheme(ThemeMode.LIGHT)
+            SettingsFiles.edit(file) {
+                ThemeOptionsSettings.storeShapes(it, ThemeMode.LIGHT.stored, null)
+                ThemeOptionsSettings.storeLibraryRows(it, ThemeMode.LIGHT.stored, null)
+            }
         }
         val picker = object : ActivityResultRegistryOwner {
             override val activityResultRegistry = object : ActivityResultRegistry() {
@@ -127,7 +143,7 @@ class ThemePaletteEditorScreenTest {
                 val relevant = listOf(
                     "theme_mode", "custom_themes", "selected_custom_theme_id", "now_playing_presentation_",
                     "library_panel_", "now_playing_panel_", "mini_player_panel_", "bottom_navigation_",
-                    "ui_canvas_", "custom_library_tab_",
+                    "ui_canvas_", "custom_library_tab_", "theme_shapes_", "theme_library_rows_",
                 )
                 for (key in (preferences.asMap().keys + before.asMap().keys).filter { key ->
                     relevant.any(key.name::startsWith)
@@ -298,6 +314,9 @@ class ThemePaletteEditorScreenTest {
         openEditor()
         enter("name", "Canceled draft")
         enter("accent", "995599")
+        node("surface_shape_square").performScrollTo().performClick()
+        node("artwork_shape_circle").performScrollTo().performClick()
+        node("library_row_artwork").performScrollTo().performClick()
         node("cancel").performClick()
         assertThat(settings.read()).isEqualTo(before)
 
@@ -307,6 +326,24 @@ class ThemePaletteEditorScreenTest {
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.waitUntilExactlyOneExists(hasTestTag("theme_editor_open"), timeoutMillis = 5_000)
         assertThat(settings.read()).isEqualTo(before)
+    }
+
+    @Test
+    fun persistsIndependentShapeAndLibraryRowChoicesInASavedVariant() {
+        val source = settings.read()
+        openEditor()
+        enter("name", "Shapes and rows")
+        node("surface_shape_square").performScrollTo().performClick()
+        node("artwork_shape_circle").performScrollTo().performClick()
+        node("library_row_artist").performScrollTo().performClick()
+        node("save").performClick()
+        compose.waitUntil(5_000) { settings.read().customTheme?.name == "Shapes and rows" }
+        val variant = settings.read()
+        assertThat(variant.shapes.surface).isEqualTo(SurfaceShapePreset.SQUARE)
+        assertThat(variant.shapes.artwork).isEqualTo(ArtworkShapePreset.CIRCLE)
+        assertThat(variant.libraryRows.hidden).containsExactly(LibraryRowRole.ARTIST)
+        runBlocking { settings.setTheme(source.theme) }
+        assertThat(settings.read()).isEqualTo(source)
     }
 
     @Test

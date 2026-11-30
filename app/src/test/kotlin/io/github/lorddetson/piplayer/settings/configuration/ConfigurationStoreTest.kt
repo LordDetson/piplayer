@@ -38,6 +38,32 @@ class ConfigurationStoreTest {
     private val encoding = stringPreferencesKey("legacy_encoding")
 
     @Test
+    fun `theme visual units participate in preview staleness and undo`() = runBlocking<Unit> {
+        val options = """{"version":4,"appearance":{"builtInOverrides":{"system":{
+            "shapes":{"surface":"square","artwork":"circle"},"libraryRows":{"hidden":["year"]}
+        }}}}"""
+        val reset = """{"version":4,"appearance":{"builtInOverrides":{"system":{"shapes":null}}}}"""
+        suspend fun preview(source: String) =
+            (store.preview(source.byteInputStream()) as ConfigurationPreviewResult.Ready).preview
+
+        val first = preview(options)
+        assertThat(first.changes.map { it.path }).containsExactlyInAnyOrder(
+            "appearance.builtInOverrides.system.shapes", "appearance.builtInOverrides.system.libraryRows",
+        )
+        assertThat(store.apply(first)).isInstanceOf(ConfigurationWriteResult.Applied::class.java)
+        val configured = file.data.first()
+        val stale = preview(reset)
+        val undone = store.apply(preview(reset)) as ConfigurationWriteResult.Applied
+        assertThat(store.apply(stale)).isEqualTo(ConfigurationWriteResult.Stale)
+        assertThat(store.undo(undone.undo)).isInstanceOf(ConfigurationWriteResult.Restored::class.java)
+        assertThat(file.data.first()).isEqualTo(configured)
+
+        val malformed = options.replace("\"year\"", "\"title\"")
+        assertThat(store.preview(malformed.byteInputStream())).isEqualTo(ConfigurationPreviewResult.Invalid)
+        assertThat(file.data.first()).isEqualTo(configured)
+    }
+
+    @Test
     fun `apply and undo change only touched settings and preserve prior raw values`() = runBlocking<Unit> {
         file.edit { it[encoding] = "old-encoding" }
         val preview = ready(ConfigurationPatch(library = LibraryPatch(showSystemSounds = true, legacyEncodingId = "windows-1252")))

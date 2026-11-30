@@ -56,6 +56,7 @@ internal fun ThemeEditor(draft: ThemeEditorDraft, viewModel: SettingsViewModel) 
                         },
                     )
                     ThemePaletteControls(draft, viewModel)
+                    ThemeOptionsControls(draft, viewModel)
                     ThemeFontControls(
                         selected = draft.font,
                         busy = draft.saving || draft.fontOperation != null,

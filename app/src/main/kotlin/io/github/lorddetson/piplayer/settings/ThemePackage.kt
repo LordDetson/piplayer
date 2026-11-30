@@ -1,6 +1,8 @@
 package io.github.lorddetson.piplayer.settings
 
 import io.github.lorddetson.piplayer.library.customtabs.isCustomTabId
+import io.github.lorddetson.piplayer.settings.configuration.ConfigurationJsonReader
+import io.github.lorddetson.piplayer.settings.configuration.readUnit
 import io.github.lorddetson.piplayer.settings.librarytabs.LibraryPanelDocument
 import io.github.lorddetson.piplayer.settings.librarytabs.LibraryPanelLayout
 import java.io.IOException
@@ -8,8 +10,8 @@ import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.decodeFromJsonElement
@@ -25,6 +27,8 @@ internal data class ThemePackage(
     val miniPlayer: MiniPlayerPanel? = null,
     val navigation: BottomNavigationLayout? = null,
     val canvases: UiThemeCanvases? = null,
+    val shapes: ThemeShapes? = null,
+    val libraryRows: LibraryRowOptions? = null,
 )
 
 internal sealed interface ThemePackageRead {
@@ -48,6 +52,7 @@ internal object ThemePackageCodec {
     private const val ADVANCED_CANVAS_VERSION = 8
     private const val WORKSPACE_VERSION = 9
     private const val GESTURE_VERSION = 10
+    private const val THEME_OPTIONS_VERSION = 11
     private const val MAX_NAME_LENGTH = 80
 
     fun encode(theme: ThemePackage): ByteArray {
@@ -67,6 +72,7 @@ internal object ThemePackageCodec {
         require(navigation == null || navigation.toLayout() == theme.navigation)
         require(stockCanvases?.isValid != false)
         val version = when {
+            theme.shapes != null || theme.libraryRows != null -> THEME_OPTIONS_VERSION
             stockCanvases?.gestures?.isEmpty == false -> GESTURE_VERSION
             stockCanvases?.hasWorkspaceOptions == true -> WORKSPACE_VERSION
             stockCanvases?.panels?.values?.any(UiCanvasLayout::hasAdvancedOptions) == true -> ADVANCED_CANVAS_VERSION
@@ -79,7 +85,12 @@ internal object ThemePackageCodec {
             else -> PALETTE_VERSION
         }
         return Json.encodeToString(
-            Document(version, theme.name, theme.base.stored, theme.palette, theme.layout?.stored, panel, player, miniPlayer, navigation, stockCanvases),
+            Document(
+                version, theme.name, theme.base.stored, theme.palette, theme.layout?.stored,
+                panel, player, miniPlayer, navigation, stockCanvases,
+                theme.shapes?.let(ThemeOptionsJson::writeShapes),
+                theme.libraryRows?.let(ThemeOptionsJson::writeLibraryRows),
+            ),
         ).encodeToByteArray().also { require(it.size <= MAX_BYTES) }
     }
 
@@ -101,14 +112,16 @@ internal object ThemePackageCodec {
         return try {
             val text = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(buffer, 0, length)).toString()
             if (!hasBoundedStructure(text)) return ThemePackageRead.Invalid
-            val parsed = Json.parseToJsonElement(text) as? JsonObject ?: return ThemePackageRead.Invalid
-            val version = (parsed["version"] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
+            val header = Json.parseToJsonElement(text) as? JsonObject ?: return ThemePackageRead.Invalid
+            val version = (header["version"] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
                 ?: return ThemePackageRead.Invalid
-            if (version !in PALETTE_VERSION..GESTURE_VERSION) return ThemePackageRead.UnsupportedVersion
+            if (version !in PALETTE_VERSION..THEME_OPTIONS_VERSION) return ThemePackageRead.UnsupportedVersion
+            val parsed = if (version >= THEME_OPTIONS_VERSION) ConfigurationJsonReader(text).read() else header
             if (version < CANVAS_VERSION && length > LEGACY_MAX_BYTES) return ThemePackageRead.TooLarge
             if (version < CANVAS_VERSION && !hasBoundedStructure(text, maxDepth = 2, allowArrays = false)) return ThemePackageRead.Invalid
             if (version in CANVAS_VERSION until GESTURE_VERSION && !hasBoundedStructure(text, maxDepth = 9)) return ThemePackageRead.Invalid
             if (!hasVersionFields(version, parsed)) return ThemePackageRead.Invalid
+            if (version < THEME_OPTIONS_VERSION && ("shapes" in parsed || "libraryRows" in parsed)) return ThemePackageRead.Invalid
 
             val palette = parsed["palette"] as? JsonObject
             if (palette?.values?.any { it is JsonPrimitive && it.isString } == true) return ThemePackageRead.Invalid
@@ -122,9 +135,10 @@ internal object ThemePackageCodec {
             val player = if ("player" in parsed) document.player?.toPanel() ?: return ThemePackageRead.Invalid else null
             val miniPlayer = if ("miniPlayer" in parsed) document.miniPlayer?.toPanel() ?: return ThemePackageRead.Invalid else null
             val navigation = if ("navigation" in parsed) document.navigation?.toLayout() ?: return ThemePackageRead.Invalid else null
-            val canvases = if ("canvases" in parsed) {
-                document.canvases?.takeIf(UiThemeCanvases::isValid) ?: return ThemePackageRead.Invalid
-            } else null
+            val canvases = parsed["canvases"]?.let { raw ->
+                val value = if (version >= THEME_OPTIONS_VERSION) raw.readUnit(UiThemeCanvases.serializer()) else document.canvases
+                value?.takeIf(UiThemeCanvases::isValid) ?: return ThemePackageRead.Invalid
+            }
             if (canvases?.referencedCustomTabIds()?.isNotEmpty() == true) return ThemePackageRead.Invalid
             val hasAnchors = canvases?.panels?.values?.any { it.hiddenStock != null } == true
             val hasAdvancedOptions = canvases?.panels?.values?.any(UiCanvasLayout::hasAdvancedOptions) == true
@@ -134,14 +148,17 @@ internal object ThemePackageCodec {
                 return ThemePackageRead.Invalid
             }
             val hasGestureField = (parsed["canvases"] as? JsonObject)?.containsKey("gestures") == true
-            if ((version == GESTURE_VERSION) != hasGestureField ||
-                (version == GESTURE_VERSION) != (canvases?.gestures?.isEmpty == false)
-            ) return ThemePackageRead.Invalid
+            if (version < THEME_OPTIONS_VERSION && (version == GESTURE_VERSION) != hasGestureField) return ThemePackageRead.Invalid
+            if (hasGestureField != (canvases?.gestures?.isEmpty == false)) return ThemePackageRead.Invalid
             if (canvases != null && hidesLibraryGestureReplacement(canvases, panel)) return ThemePackageRead.Invalid
-            ThemePackageRead.Loaded(ThemePackage(document.name, base, document.palette, layout, panel, player, miniPlayer, navigation, canvases))
+            ThemePackageRead.Loaded(ThemePackage(
+                document.name, base, document.palette, layout, panel, player, miniPlayer, navigation, canvases,
+                parsed["shapes"]?.let(ThemeOptionsJson::readShapes),
+                parsed["libraryRows"]?.let(ThemeOptionsJson::readLibraryRows),
+            ))
         } catch (_: CharacterCodingException) {
             ThemePackageRead.Invalid
-        } catch (_: SerializationException) {
+        } catch (_: IllegalArgumentException) {
             ThemePackageRead.Invalid
         }
     }
@@ -244,5 +261,7 @@ internal object ThemePackageCodec {
         val miniPlayer: MiniPlayerPanelDocument? = null,
         val navigation: BottomNavigationDocument? = null,
         val canvases: UiThemeCanvases? = null,
+        val shapes: JsonElement? = null,
+        val libraryRows: JsonElement? = null,
     )
 }

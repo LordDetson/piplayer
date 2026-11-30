@@ -14,13 +14,16 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
@@ -36,13 +39,17 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionResult
 import androidx.test.espresso.Espresso
@@ -65,6 +72,8 @@ import io.github.lorddetson.piplayer.playback.PlaybackTesting.stopAndRelease
 import io.github.lorddetson.piplayer.playback.PlaybackTesting.waitUntil
 import io.github.lorddetson.piplayer.playback.QueueIds
 import io.github.lorddetson.piplayer.settings.AppearanceSettings
+import io.github.lorddetson.piplayer.settings.PlaybackOptions
+import io.github.lorddetson.piplayer.settings.PlaybackOptionsStore
 import io.github.lorddetson.piplayer.settings.SettingsFiles
 import io.github.lorddetson.piplayer.settings.ThemeMode
 import io.github.lorddetson.piplayer.settings.UiBuiltInGesture
@@ -92,6 +101,7 @@ import io.github.lorddetson.piplayer.ui.customization.stockGesture
 import io.github.lorddetson.piplayer.ui.library.LibraryTags
 import io.github.lorddetson.piplayer.ui.songs.SongsTags
 import java.util.concurrent.TimeUnit
+import kotlin.math.pow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
 import org.assertj.core.api.Assertions.assertThat
@@ -233,6 +243,112 @@ class PiPlayerAppTest {
         compose.runOnUiThread { event(compose.activity.onBackPressedDispatcher) }
 
     private fun gesture(progress: Float) = BackEventCompat(10f, 800f, progress, BackEventCompat.EDGE_LEFT)
+
+    @Test
+    fun localNowPlayingMoreMenuOpensPlaybackOptions() = withPlaybackOptionsFixture {
+        withStockPlayerTheme(context, "now_playing_panel_", "ui_canvas_") {
+            playAndPause("Alpha")
+            openNowPlaying()
+            openPlaybackOptions()
+
+            val speed = compose.onNodeWithTag("playback-options-speed")
+            val pitch = compose.onNodeWithTag("playback-options-pitch")
+            val silence = compose.onNodeWithTag("playback-options-skip-silence")
+            val third = 2.0.pow(3.0 / 12.0).toFloat()
+            onMain { controller.playbackParameters = PlaybackParameters(1.61f, third) }
+            compose.waitUntil(5_000) {
+                speed.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current == 161f
+            }
+            speed.performSemanticsAction(SemanticsActions.SetProgress) { it(140f) }
+            controller.waitUntil("the sheet updates speed and preserves pitch") {
+                playbackParameters == PlaybackParameters(1.4f, third)
+            }
+            pitch.performSemanticsAction(SemanticsActions.SetProgress) { it(-12f) }
+            controller.waitUntil("the sheet updates pitch and preserves speed") {
+                playbackParameters == PlaybackParameters(1.4f, 0.5f)
+            }
+
+            silence.assertIsOff().performClick()
+            compose.waitUntil(5_000) { playbackOptions().skipSilence }
+            silence.assertIsOn()
+            compose.onNodeWithTag("playback-options-reset").performScrollTo().performClick()
+            controller.waitUntil("the sheet resets speed and pitch") { playbackParameters == PlaybackParameters.DEFAULT }
+            compose.waitUntil(5_000) { playbackOptions() == PlaybackOptions.DEFAULT }
+            silence.assertIsOff()
+        }
+    }
+
+    @Test
+    fun keyboardChangesPitchByOneSemitone() = withPlaybackOptionsFixture {
+        withStockPlayerTheme(context, "now_playing_panel_", "ui_canvas_") {
+            playAndPause("Alpha")
+            openNowPlaying()
+            openPlaybackOptions()
+            val pitch = compose.onNodeWithTag("playback-options-pitch")
+            pitch.performSemanticsAction(SemanticsActions.RequestFocus)
+            pitch.performKeyInput { pressKey(Key.DirectionRight) }
+            val oneSemitoneUp = 2.0.pow(1.0 / 12.0).toFloat()
+            controller.waitUntil("right arrow raises pitch by one semitone") {
+                playbackParameters == PlaybackParameters(1f, oneSemitoneUp)
+            }
+            assertThat(playbackOptions()).isEqualTo(PlaybackOptions(pitchSemitones = 1))
+        }
+    }
+
+    @Test
+    fun bothGestureSurfacesChangeSavedSpeedFromActualPlaybackAndKeepPitch() = withPlaybackOptionsFixture {
+        withStockPlayerTheme(context, "now_playing_panel_", "bottom_navigation_", "ui_canvas_") {
+            val profile = UiGestureProfile()
+                .editSurface(UiSurface.BOTTOM_NAVIGATION, UiSurfaceGestures().assign(
+                    stockGesture("nav:library", UiBuiltInGesture.SWIPE_UP, UiGestureAction(UiGestureActionId.SPEED_UP)),
+                ))
+                .editSurface(UiSurface.NOW_PLAYING, UiSurfaceGestures().assign(
+                    stockGesture("now:cover", UiBuiltInGesture.SWIPE_UP, UiGestureAction(UiGestureActionId.SPEED_DOWN)),
+                ))
+            runBlocking {
+                SettingsFiles.edit(SettingsFiles.settings(context)) {
+                    UiCanvasSettings.store(it, ThemeMode.SYSTEM.stored, UiThemeCanvases(emptyMap(), profile))
+                }
+            }
+            playAndPause("Alpha")
+            onMain { controller.playbackParameters = PlaybackParameters(1.33f, 1.2f) }
+            compose.onNodeWithTag(BottomBarTags.LIBRARY).performTouchInput {
+                swipe(center, center - Offset(0f, 64.dp.toPx()))
+            }
+            controller.waitUntil("the bottom bar gesture changes speed") { playbackParameters == PlaybackParameters(1.43f, 1.2f) }
+            assertThat(playbackOptions()).isEqualTo(PlaybackOptions(speedPercent = 143))
+
+            openNowPlaying()
+            compose.onNode((cover or hasTestTag(PlayerTags.COVER_PLACEHOLDER)) and inNowPlaying, useUnmergedTree = true)
+                .performTouchInput { swipe(Offset(center.x, height * 0.9f), Offset(center.x, height * 0.1f)) }
+            controller.waitUntil("the Now Playing gesture changes speed") { playbackParameters == PlaybackParameters(1.33f, 1.2f) }
+            assertThat(playbackOptions()).isEqualTo(PlaybackOptions(speedPercent = 133))
+            openPlaybackOptions()
+            val speed = compose.onNodeWithTag("playback-options-speed")
+            assertThat(speed.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current).isEqualTo(133f)
+        }
+    }
+
+    private fun openPlaybackOptions() {
+        compose.onNodeWithTag(PlayerTags.MORE).performScrollTo().performClick()
+        compose.onNodeWithTag("playback-options-menu").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("playback-options-sheet").assertIsDisplayed()
+    }
+
+    private fun playbackOptions(): PlaybackOptions = runBlocking { PlaybackOptionsStore(context).current() }
+
+    private fun withPlaybackOptionsFixture(test: () -> Unit) {
+        val previous = playbackOptions()
+        val file = SettingsFiles.settings(context)
+        try {
+            runBlocking { SettingsFiles.edit(file) { PlaybackOptionsStore.store(it, PlaybackOptions.DEFAULT) } }
+            onMain { controller.playbackParameters = PlaybackParameters.DEFAULT }
+            test()
+        } finally {
+            runBlocking { SettingsFiles.edit(file) { PlaybackOptionsStore.store(it, previous) } }
+            onMain { controller.playbackParameters = PlaybackParameters.DEFAULT }
+        }
+    }
 
     @Test
     fun swipingNowPlayingUsesTheRealQueueInBothDirections() {

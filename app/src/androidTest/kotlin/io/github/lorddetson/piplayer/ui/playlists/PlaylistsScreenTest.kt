@@ -12,6 +12,7 @@ import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
@@ -36,7 +37,9 @@ import io.github.lorddetson.piplayer.settings.PlaylistCatalogOrderSettings
 import io.github.lorddetson.piplayer.settings.SettingsFiles
 import io.github.lorddetson.piplayer.ui.GrantAudioPermission
 import io.github.lorddetson.piplayer.ui.library.LibraryTags
+import io.github.lorddetson.piplayer.ui.library.assertLibraryDetailsWrap
 import io.github.lorddetson.piplayer.ui.library.assertLibraryListRowSlots
+import io.github.lorddetson.piplayer.ui.library.showLibraryWithLargeText
 import io.github.lorddetson.piplayer.ui.selection.SelectionTags
 import io.github.lorddetson.piplayer.ui.songs.SongsTags
 import io.github.lorddetson.piplayer.userdata.NewEntry
@@ -141,6 +144,18 @@ class PlaylistsScreenTest {
         compose.assertLibraryListRowSlots(PlaylistTags.LIST, "Mix", text(R.string.song_menu, "Mix"))
         assertThat(compose.onNode(manual).fetchSemanticsNode().boundsInRoot.top)
             .isLessThan(compose.onNode(smart).fetchSemanticsNode().boundsInRoot.top)
+    }
+
+    @Test
+    fun playlistCountsWrapOnANarrowLibraryWithLargeText() {
+        songsPlaylist(1)
+        compose.runOnUiThread { compose.activity.showLibraryWithLargeText() }
+        val tab = hasText(text(R.string.tab_playlists)) and hasAnyAncestor(hasTestTag(LibraryTags.TABS))
+        compose.waitUntilAtLeastOneExists(tab, timeoutMillis = 10_000)
+        compose.onAllNodes(tab)[0].performScrollTo().performClick()
+        val title = hasText("Mix") and hasAnyAncestor(hasTestTag(PlaylistTags.LIST))
+        compose.waitUntilAtLeastOneExists(title, timeoutMillis = 10_000)
+        compose.assertLibraryDetailsWrap("Mix")
     }
 
     @Test

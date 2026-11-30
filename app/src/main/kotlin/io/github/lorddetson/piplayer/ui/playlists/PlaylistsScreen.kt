@@ -70,6 +70,7 @@ import io.github.lorddetson.piplayer.library.playlists.M3u
 import io.github.lorddetson.piplayer.library.search.SearchTerms
 import io.github.lorddetson.piplayer.library.search.SearchText
 import io.github.lorddetson.piplayer.settings.ListName
+import io.github.lorddetson.piplayer.settings.LibraryRowRole
 import io.github.lorddetson.piplayer.settings.ListSorts
 import io.github.lorddetson.piplayer.settings.PlaylistCatalogOrder
 import io.github.lorddetson.piplayer.settings.PlaylistCatalogOrderSettings
@@ -77,6 +78,7 @@ import io.github.lorddetson.piplayer.settings.PlaylistSection
 import io.github.lorddetson.piplayer.ui.library.CollectionTile
 import io.github.lorddetson.piplayer.ui.library.LibraryHost
 import io.github.lorddetson.piplayer.ui.library.LibraryListRow
+import io.github.lorddetson.piplayer.ui.library.LibraryRowDetail
 import io.github.lorddetson.piplayer.ui.library.rememberCollectionSelection
 import io.github.lorddetson.piplayer.ui.player.QueueTarget
 import io.github.lorddetson.piplayer.ui.selection.RowSelection
@@ -511,8 +513,9 @@ private fun CatalogRow(
     } else {
         LibraryListRow(
             title = name,
-            details = details?.let { text -> { Text(text, modifier = it) } },
-            leadingControl = { SelectionCheck(row) },
+            details = listOf(LibraryRowDetail(LibraryRowRole.TRACK_COUNT, details)),
+            wrapDetails = true,
+            leadingControl = if (row.selecting) ({ SelectionCheck(row) }) else null,
             artwork = { Icon(painterResource(icon), contentDescription = null) },
             actions = menu.takeUnless { row.selecting },
             modifier = modifier.selectableRow(row, stringResource(openLabel), open),

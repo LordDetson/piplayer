@@ -41,7 +41,7 @@ import io.github.lorddetson.piplayer.ui.theme.paletteContrast
 internal fun ThemePalettePreview(draft: ThemeEditorDraft) {
     val warningColor = MaterialTheme.colorScheme.error
     val warningStyle = MaterialTheme.typography.bodyMedium
-    PiPlayerTheme(mode = draft.source.theme, palette = draft.palette, font = draft.font) {
+    PiPlayerTheme(mode = draft.source.theme, palette = draft.palette, font = draft.font, shapes = draft.shapes) {
         val colors = MaterialTheme.colorScheme
         Surface(
             modifier = Modifier.fillMaxWidth(),

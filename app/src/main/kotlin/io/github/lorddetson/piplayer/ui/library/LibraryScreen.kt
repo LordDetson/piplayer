@@ -106,6 +106,7 @@ import io.github.lorddetson.piplayer.library.lists.SongQuery
 import io.github.lorddetson.piplayer.library.lists.SongSort
 import io.github.lorddetson.piplayer.library.songs.Song
 import io.github.lorddetson.piplayer.settings.FoldersMode
+import io.github.lorddetson.piplayer.settings.LibraryRowRole
 import io.github.lorddetson.piplayer.settings.ListName
 import io.github.lorddetson.piplayer.settings.ListOrder
 import io.github.lorddetson.piplayer.settings.ListSorts
@@ -121,6 +122,7 @@ import io.github.lorddetson.piplayer.settings.librarytabs.LibraryTabWrite
 import io.github.lorddetson.piplayer.settings.librarytabs.LibraryTabsSettings
 import io.github.lorddetson.piplayer.settings.librarytabs.CustomTabsSettings
 import io.github.lorddetson.piplayer.settings.librarytabs.CustomTabsState
+import io.github.lorddetson.piplayer.ui.theme.artworkShape
 import io.github.lorddetson.piplayer.ui.songs.AudioAccess
 import io.github.lorddetson.piplayer.ui.songs.NoMusic
 import io.github.lorddetson.piplayer.ui.songs.PermissionCard
@@ -743,7 +745,8 @@ private fun GenreRow(genre: GenreGroup, host: LibraryHost) {
     LibraryListRow(
         title = name,
         titleFontStyle = if (genre.unknown) FontStyle.Italic else null,
-        details = { Text(pluralStringResource(R.plurals.songs_count, genre.songs, genre.songs), modifier = it) },
+        details = listOf(LibraryRowDetail(LibraryRowRole.TRACK_COUNT, pluralStringResource(R.plurals.songs_count, genre.songs, genre.songs))),
+        wrapDetails = true,
         artwork = { Icon(painterResource(R.drawable.ic_genre), contentDescription = null) },
         actions = { QueueMenuButton(stringResource(R.string.song_menu, name), queue(host, QueueTarget.Genre(genre.key))) },
         modifier = Modifier
@@ -963,11 +966,13 @@ private fun LazyListScope.albumItems(albums: List<AlbumGroup>, host: LibraryHost
 
 private fun LazyListScope.artistItems(artists: List<ArtistGroup>, host: LibraryHost, selection: CollectionSelection? = null) {
     items(artists, key = { "artist " + it.key }) { artist ->
-        val counts = pluralStringResource(R.plurals.albums_count, artist.albums, artist.albums) + " · " +
-            pluralStringResource(R.plurals.songs_count, artist.songs, artist.songs)
+        val counts = listOf(
+            LibraryRowDetail(LibraryRowRole.ALBUM_COUNT, pluralStringResource(R.plurals.albums_count, artist.albums, artist.albums)),
+            LibraryRowDetail(LibraryRowRole.TRACK_COUNT, pluralStringResource(R.plurals.songs_count, artist.songs, artist.songs)),
+        )
         val target = QueueTarget.Artist(artist.key)
         GroupRow(artist.name, counts, stringResource(R.string.open_artist), queue(host, target), row = selection?.row(target), artwork = {
-            LibraryCover(CoverRequest.Artist(artist.key), null, size = 48.dp, shape = CircleShape) { modifier ->
+            LibraryCover(CoverRequest.Artist(artist.key), null, size = 48.dp, shape = artworkShape(CircleShape)) { modifier ->
                 Box(modifier, contentAlignment = Alignment.Center) { Icon(painterResource(R.drawable.ic_artist), contentDescription = null) }
             }
         }) {
@@ -978,10 +983,13 @@ private fun LazyListScope.artistItems(artists: List<ArtistGroup>, host: LibraryH
 
 @Composable
 internal fun AlbumRow(album: AlbumGroup, host: LibraryHost) {
-    val credit = creditText(album.credit)
-    val details = listOfNotNull(credit, album.year?.toString(), pluralStringResource(R.plurals.songs_count, album.songs, album.songs))
-    GroupRow(album.title, details.joinToString(" · "), stringResource(R.string.open_album), albumMenu(host, album.key), artwork = {
-        LibraryCover(CoverRequest.Album(album.key), album.title, size = 48.dp, shape = RoundedCornerShape(6.dp))
+    val details = listOf(
+        LibraryRowDetail(LibraryRowRole.ARTIST, creditText(album.credit)),
+        LibraryRowDetail(LibraryRowRole.YEAR, album.year?.toString()),
+        LibraryRowDetail(LibraryRowRole.TRACK_COUNT, pluralStringResource(R.plurals.songs_count, album.songs, album.songs)),
+    )
+    GroupRow(album.title, details, stringResource(R.string.open_album), albumMenu(host, album.key), artwork = {
+        LibraryCover(CoverRequest.Album(album.key), album.title, size = 48.dp, shape = artworkShape(RoundedCornerShape(6.dp)))
     }) {
         host.openAlbum(album.key)
     }
@@ -1088,7 +1096,7 @@ internal fun creditText(credit: AlbumCredit): String = when (credit) {
 @Composable
 private fun GroupRow(
     title: String,
-    details: String?,
+    details: List<LibraryRowDetail>,
     clickLabel: String,
     menu: QueueMenu? = null,
     row: RowSelection? = null,
@@ -1097,8 +1105,8 @@ private fun GroupRow(
 ) {
     LibraryListRow(
         title = title,
-        details = details?.let { text -> { Text(text, modifier = it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
-        leadingControl = { SelectionCheck(row) },
+        details = details,
+        leadingControl = row?.takeIf { it.selecting }?.let { { SelectionCheck(it) } },
         artwork = artwork,
         actions = menu?.takeUnless { row?.selecting == true }?.let { { QueueMenuButton(stringResource(R.string.song_menu, title), it) } },
         modifier = Modifier.selectableRow(row, clickLabel, onClick),
@@ -1167,7 +1175,10 @@ internal fun FolderContent(
         }
         if (grid) CollectionTile(name, details, R.drawable.ic_folder, openLabel, open, row = selected) {
             QueueMenuButton(stringResource(R.string.song_menu, name), menu)
-        } else GroupRow(name, details, openLabel, menu, row = selected,
+        } else GroupRow(name, listOf(
+            LibraryRowDetail(null, entry.relativePath.takeIf { page.searching }),
+            LibraryRowDetail(LibraryRowRole.TRACK_COUNT, count),
+        ), openLabel, menu, row = selected,
             artwork = { Icon(painterResource(R.drawable.ic_folder), contentDescription = null) }, onClick = open)
     }
     val folderItems: LazyListScope.() -> Unit = {

@@ -58,6 +58,8 @@ class MainActivity : ComponentActivity() {
                 mode = appearance.theme,
                 palette = appearance.customTheme?.palette,
                 font = appearance.customTheme?.font ?: ThemeFontSelection.System,
+                shapes = appearance.shapes,
+                libraryRows = appearance.libraryRows,
             ) {
                 // Test tags double as resource IDs, so that the checks of the release build find elements by them
                 // (docs/library.md §2.2).

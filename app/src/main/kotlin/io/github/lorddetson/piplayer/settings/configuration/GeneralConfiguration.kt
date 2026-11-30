@@ -7,6 +7,7 @@ import io.github.lorddetson.piplayer.settings.HiddenFiles
 import io.github.lorddetson.piplayer.settings.LibrarySettings
 import io.github.lorddetson.piplayer.settings.ListName
 import io.github.lorddetson.piplayer.settings.ListSorts
+import io.github.lorddetson.piplayer.settings.PlaybackOptionsStore
 import io.github.lorddetson.piplayer.settings.TagWritingSettings
 import io.github.lorddetson.piplayer.ui.player.TimerChoiceStore
 import kotlinx.serialization.json.JsonPrimitive
@@ -17,6 +18,7 @@ internal fun generalConfiguration(preferences: Preferences): ConfigurationPatch 
     val hidden = HiddenFiles.from(preferences)
     val writing = TagWritingSettings.optionsOf(preferences)
     val timer = TimerChoiceStore.choiceOf(preferences)
+    val playback = PlaybackOptionsStore.read(preferences)
     return ConfigurationPatch(
         library = LibraryPatch(
             showSystemSounds = hidden.showSystemSounds,
@@ -31,6 +33,7 @@ internal fun generalConfiguration(preferences: Preferences): ConfigurationPatch 
         ),
         tagWriting = TagWritingPatch(writing.id3v1, writing.cover),
         sleepTimer = SleepTimerPatch(timer.hours, timer.minutes, timer.finishTrack),
+        playback = PlaybackOptionsPatch(playback.speedPercent, playback.pitchSemitones, playback.skipSilence),
     )
 }
 
@@ -42,7 +45,8 @@ internal fun mergeGeneralConfiguration(
 ): List<ConfigurationChange>? {
     val library = patch.library
     val sleep = patch.sleepTimer
-    if (library.minLengthSeconds?.let { it !in HiddenFiles.LENGTHS } == true ||
+    val playback = patch.playback
+    if (!playback.isValid || library.minLengthSeconds?.let { it !in HiddenFiles.LENGTHS } == true ||
         sleep.hours?.let { it !in 0..23 } == true || sleep.minutes?.let { it !in 0..59 } == true ||
         library.lists.any { (name, list) ->
             (list.field != null && list.field !in name.fields) || (list.grid != null && !name.offersGrid)
@@ -88,6 +92,10 @@ internal fun mergeGeneralConfiguration(
     setting(timer, "sleepTimer.hours", TimerChoiceStore.HOURS, stored.sleepTimer.hours, sleep.hours) { it }
     setting(timer, "sleepTimer.minutes", TimerChoiceStore.MINUTES, stored.sleepTimer.minutes, sleep.minutes) { it }
     setting(timer, "sleepTimer.finishTrack", TimerChoiceStore.FINISH_TRACK, stored.sleepTimer.finishTrack, sleep.finishTrack) { it }
+    val options = ConfigurationSection.PLAYBACK
+    setting(options, "playback.speedPercent", PlaybackOptionsStore.SPEED_PERCENT, stored.playback.speedPercent, playback.speedPercent) { it }
+    setting(options, "playback.pitchSemitones", PlaybackOptionsStore.PITCH_SEMITONES, stored.playback.pitchSemitones, playback.pitchSemitones) { it }
+    setting(options, "playback.skipSilence", PlaybackOptionsStore.SKIP_SILENCE, stored.playback.skipSilence, playback.skipSilence) { it }
     return changes
 }
 

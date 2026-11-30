@@ -149,6 +149,7 @@ class PlaybackSessionCallbackTest {
                     .add(PlaybackSessionCallback.PLAY_SONGS_COMMAND)
                     .add(PlaybackSessionCallback.REMOVE_FROM_QUEUE_ENTRIES_COMMAND)
                     .add(PlaybackSessionCallback.SNIPPET_HOLD_COMMAND)
+                    .add(PlaybackOptionChange.COMMAND)
                     .build()
             } else {
                 ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS
@@ -175,6 +176,7 @@ class PlaybackSessionCallbackTest {
                 .doesNotContain(PlaybackSessionCallback.PLAY_SONGS_COMMAND)
                 .doesNotContain(PlaybackSessionCallback.REMOVE_FROM_QUEUE_ENTRIES_COMMAND)
                 .doesNotContain(PlaybackSessionCallback.SNIPPET_HOLD_COMMAND)
+                .doesNotContain(PlaybackOptionChange.COMMAND)
         }
     }
 
@@ -199,6 +201,20 @@ class PlaybackSessionCallbackTest {
         }
 
         override fun extras(): Bundle = PlaybackExtras(sleepDeadlineMs = 123, stopAfterCurrent = true).toBundle()
+    }
+
+    @Test
+    fun onlyPiPlayersScreenMayChangePersistentPlaybackOptions() {
+        val command = SessionCommand("io.github.lorddetson.piplayer.playback.PLAYBACK_OPTIONS", Bundle.EMPTY)
+        val args = Bundle().apply { putInt("speedPercent", 140) }
+        assertThat(onMain { callback.onConnect(session, piPlayer) }.availableSessionCommands.contains(command)).isTrue()
+        for (controller in listOf(systemUi, otherApp, notification)) {
+            val admitted = onMain { callback.onConnect(session, controller) }
+            assertThat(admitted.availableSessionCommands.contains(command)).isFalse()
+            assertThat(admitted.availablePlayerCommands.contains(Player.COMMAND_SET_SPEED_AND_PITCH)).isTrue()
+            val result = onMain { callback.onCustomCommand(session, controller, command, args, null) }
+            assertThat(result.get(5, TimeUnit.SECONDS).resultCode).isEqualTo(SessionResult.RESULT_ERROR_NOT_SUPPORTED)
+        }
     }
 
     @Test

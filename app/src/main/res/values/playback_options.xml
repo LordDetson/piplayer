@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="playback_options_title">Playback options</string>
+    <string name="playback_options_speed">Playback speed</string>
+    <string name="playback_options_pitch">Pitch (semitones)</string>
+    <string name="playback_options_skip_silence">Skip silence</string>
+    <string name="playback_options_reset">Reset playback options</string>
+</resources>

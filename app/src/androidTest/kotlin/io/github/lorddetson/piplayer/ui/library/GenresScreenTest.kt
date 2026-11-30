@@ -107,6 +107,15 @@ class GenresScreenTest {
         .mapNotNull { node -> node.config.getOrNull(SemanticsProperties.Text)?.map { it.text }?.firstOrNull { it in names } }
 
     @Test
+    fun genreCountsWrapOnANarrowLibraryWithLargeText() {
+        compose.runOnUiThread { compose.activity.showLibraryWithLargeText() }
+        tab(R.string.tab_genres)
+        val title = hasText("Jazz") and inList
+        waitFor(title)
+        compose.assertLibraryDetailsWrap("Jazz")
+    }
+
+    @Test
     fun theTabsComeInTheOrderOfTheControllerTreeAndTheChosenOneIsKept() {
         waitFor(isTab and hasText(text(R.string.tab_genres)))
         // The library's own tab row: the bottom bar's places are tabs too (PIM-18), and they are not library tabs.

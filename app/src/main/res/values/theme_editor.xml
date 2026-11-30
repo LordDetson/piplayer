@@ -17,4 +17,23 @@
     <string name="theme_editor_low_contrast">Low text contrast. Change the text color or use automatic text colors.</string>
     <string name="theme_editor_source_changed">The active theme changed while you were editing. Close and reopen the editor.</string>
     <string name="theme_editor_save_failed">Couldn’t save the theme.</string>
+    <string name="theme_editor_shapes">Shapes</string>
+    <string name="theme_editor_surface_shape">Surface shape</string>
+    <string name="theme_editor_artwork_shape">Artwork shape</string>
+    <string name="theme_shape_stock">Stock</string>
+    <string name="theme_shape_square">Square</string>
+    <string name="theme_shape_rounded">Rounded</string>
+    <string name="theme_shape_circle">Circle</string>
+    <string name="theme_editor_library_rows">Library rows</string>
+    <string name="theme_row_artwork">Artwork</string>
+    <string name="theme_row_duration">Duration</string>
+    <string name="theme_row_year">Year</string>
+    <string name="theme_row_album_count">Album count</string>
+    <string name="theme_row_track_count">Track count</string>
+    <string name="theme_editor_sample_song">Evening Lights</string>
+    <string name="theme_editor_sample_album">City Sessions</string>
+    <string name="theme_editor_sample_artist">The North Line</string>
+    <string name="theme_option_summary">%1$s: %2$s</string>
+    <string name="theme_rows_all_visible">All library row details are shown</string>
+    <string name="theme_rows_hidden">Hidden in library rows: %1$s</string>
 </resources>

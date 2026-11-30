@@ -12,6 +12,57 @@ import org.junit.jupiter.api.Test
 
 class ThemePackageCodecTest {
     @Test
+    fun `version eleven accepts shapes and library row options without a canvas`() {
+        val result = decode(
+            """{"version":11,"name":"Example","base":"system",
+                "shapes":{"surface":"square","artwork":"circle"},
+                "libraryRows":{"hidden":["artwork","year"]}}""",
+        )
+        assertThat(result).isInstanceOf(ThemePackageRead.Loaded::class.java)
+    }
+
+    @Test
+    fun `version eleven validates every supplied visual option`() {
+        val header = """{"version":11,"name":"Example","base":"system"}""".dropLast(1)
+        for (fields in listOf(
+            """"shapes":{"surface":"circle"}""",
+            """"shapes":{"artwork":true}""",
+            """"shapes":{"unknown":"square"}""",
+            """"libraryRows":{"hidden":["title"]}""",
+            """"libraryRows":{"hidden":["artist","artist"]}""",
+            """"libraryRows":{"hidden":"year"}""",
+            """"libraryRows":null""",
+            """"shapes":{"artwork":"square","artwork":"circle"}""",
+        )) {
+            assertThat(decode("$header,$fields}")).describedAs(fields).isEqualTo(ThemePackageRead.Invalid)
+        }
+        assertThat(decode("$header}")).isInstanceOf(ThemePackageRead.Loaded::class.java)
+        assertThat(decode(document.withField(""""shapes":{"surface":"square"}""")))
+            .isEqualTo(ThemePackageRead.Invalid)
+    }
+
+    @Test
+    fun `version eleven canvases may omit gestures or carry a valid nonempty profile`() {
+        val prefix = """{"version":11,"name":"Example","base":"system","shapes":{"artwork":"rounded"}"""
+        val panels = """"panels":{"NOW_PLAYING":{"items":[]}}"""
+        val layoutOnly = "$prefix,\"canvases\":{$panels}}"
+        assertThat(decode(layoutOnly)).isInstanceOf(ThemePackageRead.Loaded::class.java)
+        assertThat(decode("$prefix,\"canvases\":{$panels,\"gestures\":{}}}")).isEqualTo(ThemePackageRead.Invalid)
+        assertThat(decode("$prefix,\"canvases\":{$panels,\"gestures\":null}}")).isEqualTo(ThemePackageRead.Invalid)
+
+        val target = UiGestureTarget.component("now:cover")
+        val binding = UiGestureBinding(
+            UiGestureSlot(target, UiGesture.builtIn(UiBuiltInGesture.SWIPE_LEFT)),
+            UiGestureAction(UiGestureActionId.NEXT_TRACK),
+        )
+        val gestures = UiGestureProfile().editSurface(UiSurface.NOW_PLAYING, UiSurfaceGestures(listOf(binding)))
+        val theme = ThemePackage("Example", ThemeMode.SYSTEM, canvases = UiThemeCanvases(gestures = gestures))
+        val versionTen = ThemePackageCodec.encode(theme).decodeToString()
+        val versionEleven = versionTen.replace("\"version\":10", "\"version\":11,\"shapes\":{\"artwork\":\"rounded\"}")
+        assertThat((decode(versionEleven) as ThemePackageRead.Loaded).theme.canvases?.gestures).isEqualTo(gestures)
+    }
+
+    @Test
     fun `standalone package projects dynamic tabs and restores a displaced stock action`() {
         val custom = "custom-ecba143b-16d4-47d5-85d4-f27c6f9042de"
         val component = "tab:$custom"
@@ -113,7 +164,7 @@ class ThemePackageCodecTest {
 
     @Test
     fun `future versions are distinguished from invalid schema markers`() {
-        assertThat(decode(document.replace(":1,", ":11,"))).isEqualTo(ThemePackageRead.UnsupportedVersion)
+        assertThat(decode(document.replace(":1,", ":12,"))).isEqualTo(ThemePackageRead.UnsupportedVersion)
         assertThat(decode(document.replace(":1,", ":6,"))).isEqualTo(ThemePackageRead.Invalid)
         assertThat(decode(document.replace(":1,", ":\"1\","))).isEqualTo(ThemePackageRead.Invalid)
         assertThat(decode(document.replace("\"version\":1,", ""))).isEqualTo(ThemePackageRead.Invalid)

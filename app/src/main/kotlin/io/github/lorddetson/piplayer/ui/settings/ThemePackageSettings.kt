@@ -39,7 +39,9 @@ import androidx.lifecycle.withResumed
 import io.github.lorddetson.piplayer.R
 import io.github.lorddetson.piplayer.settings.ThemeFontSelection
 import io.github.lorddetson.piplayer.settings.CustomTheme
+import io.github.lorddetson.piplayer.settings.LibraryRowOptions
 import io.github.lorddetson.piplayer.settings.ThemePackage
+import io.github.lorddetson.piplayer.settings.ThemeShapes
 import io.github.lorddetson.piplayer.settings.librarytabs.LibraryButton
 import io.github.lorddetson.piplayer.ui.labelResource
 import io.github.lorddetson.piplayer.ui.library.builtInTabsById
@@ -141,7 +143,10 @@ private fun ThemePackagePreview(theme: ThemePackage, cancel: () -> Unit, apply: 
         title = { Text(stringResource(R.string.theme_package_preview)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                PiPlayerTheme(mode = theme.base, palette = theme.palette, font = ThemeFontSelection.System) {
+                PiPlayerTheme(
+                    mode = theme.base, palette = theme.palette, font = ThemeFontSelection.System,
+                    shapes = theme.shapes ?: ThemeShapes(), libraryRows = theme.libraryRows ?: LibraryRowOptions(),
+                ) {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = MaterialTheme.shapes.medium,
@@ -162,6 +167,16 @@ private fun ThemePackagePreview(theme: ThemePackage, cancel: () -> Unit, apply: 
                             }
                         }
                     }
+                    if (theme.shapes != null || theme.libraryRows != null) ThemeLibraryRowsPreview()
+                }
+                theme.shapes?.let { shapes ->
+                    Text(stringResource(R.string.theme_option_summary, stringResource(R.string.theme_editor_surface_shape),
+                        stringResource(shapePresetLabel(shapes.surface.id))), Modifier.testTag("theme_package_surface_shape"))
+                    Text(stringResource(R.string.theme_option_summary, stringResource(R.string.theme_editor_artwork_shape),
+                        stringResource(shapePresetLabel(shapes.artwork.id))), Modifier.testTag("theme_package_artwork_shape"))
+                }
+                theme.libraryRows?.let { rows ->
+                    Text(hiddenLibraryRowLabels(rows), Modifier.testTag("theme_package_library_rows"))
                 }
                 theme.layout?.let { layout ->
                     Text(stringResource(R.string.theme_package_layout, stringResource(layout.label())))

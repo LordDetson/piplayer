@@ -40,6 +40,11 @@ import io.github.lorddetson.piplayer.R
 import io.github.lorddetson.piplayer.TestFiles
 import io.github.lorddetson.piplayer.settings.AppLanguageSettings
 import io.github.lorddetson.piplayer.settings.AppearanceSettings
+import io.github.lorddetson.piplayer.settings.ArtworkShapePreset
+import io.github.lorddetson.piplayer.settings.LibraryRowOptions
+import io.github.lorddetson.piplayer.settings.LibraryRowRole
+import io.github.lorddetson.piplayer.settings.SurfaceShapePreset
+import io.github.lorddetson.piplayer.settings.ThemeShapes
 import io.github.lorddetson.piplayer.settings.BottomDestination
 import io.github.lorddetson.piplayer.settings.bottomNavigationLayouts
 import io.github.lorddetson.piplayer.settings.CustomTheme
@@ -218,11 +223,48 @@ class ThemePackageScreenTest {
     }
 
     @Test
+    fun previewsAppliesExportsAndUndoesPortableVisualOptions() {
+        val before = settings.read()
+        packageFile.writeText(
+            """{"version":11,"name":"Portable shapes","base":"graphite",
+                "shapes":{"surface":"rounded","artwork":"circle"},
+                "libraryRows":{"hidden":["artwork","track_count"]}}""",
+        )
+        importPackage()
+        await("theme_package_preview")
+        compose.onNodeWithTag("theme_package_artwork_shape").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("theme_package_library_rows").performScrollTo().assertIsDisplayed()
+        assertThat(settings.read()).isEqualTo(before)
+        compose.onNodeWithTag("theme_package_apply").performClick()
+        compose.waitUntil(5_000) { settings.read().customTheme?.name == "Portable shapes" }
+        val shapes = ThemeShapes(SurfaceShapePreset.ROUNDED, ArtworkShapePreset.CIRCLE)
+        val rows = LibraryRowOptions(setOf(LibraryRowRole.ARTWORK, LibraryRowRole.TRACK_COUNT))
+        assertThat(settings.read().shapes).isEqualTo(shapes)
+        assertThat(settings.read().libraryRows).isEqualTo(rows)
+
+        compose.onNodeWithTag("theme_package_export").performScrollTo().performClick()
+        await("theme_package_status")
+        val exported = packageFile.inputStream().use(ThemePackageCodec::decode) as ThemePackageRead.Loaded
+        assertThat(exported.theme.shapes).isEqualTo(shapes)
+        assertThat(exported.theme.libraryRows).isEqualTo(rows)
+        compose.onNodeWithTag("theme_package_undo").performScrollTo().performClick()
+        compose.waitUntil(5_000) { settings.read() == before }
+    }
+
+    @Test
     fun aThemeWithAnUnknownCanvasControlIsRejectedBeforePreview() {
         assertInvalidPackageDoesNotChangeSettings(
             """{"version":6,"name":"Broken canvas","base":"graphite","canvases":{"panels":{"NOW_PLAYING":{"items":[
                 {"id":"now:missing","bounds":{"x":0,"y":0,"width":100,"height":100}}
             ]}}}}""",
+        )
+    }
+
+    @Test
+    fun aThemeWithAnUnknownLibraryRowRoleIsRejectedBeforePreview() {
+        assertInvalidPackageDoesNotChangeSettings(
+            """{"version":11,"name":"Invalid role","base":"graphite",
+                "shapes":{"surface":"square"},"libraryRows":{"hidden":["playing"]}}""",
         )
     }
 

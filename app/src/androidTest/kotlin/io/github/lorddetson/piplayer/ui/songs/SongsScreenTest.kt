@@ -2,7 +2,10 @@ package io.github.lorddetson.piplayer.ui.songs
 
 import android.content.ContentValues
 import android.provider.MediaStore
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
@@ -15,17 +18,26 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.font.FontWeight
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.lorddetson.piplayer.MainActivity
 import io.github.lorddetson.piplayer.R
 import io.github.lorddetson.piplayer.TestFiles
+import io.github.lorddetson.piplayer.library.lists.MissingReasons
 import io.github.lorddetson.piplayer.library.songs.Song
 import io.github.lorddetson.piplayer.playback.PlaybackTesting
 import io.github.lorddetson.piplayer.playback.PlaybackTesting.connectController
 import io.github.lorddetson.piplayer.playback.PlaybackTesting.stopAndRelease
 import io.github.lorddetson.piplayer.playback.PlaybackTesting.waitUntil
 import io.github.lorddetson.piplayer.playback.SongSourceRule
+import io.github.lorddetson.piplayer.settings.LibraryRowOptions
+import io.github.lorddetson.piplayer.settings.LibraryRowRole
 import io.github.lorddetson.piplayer.ui.GrantAudioPermission
+import io.github.lorddetson.piplayer.ui.theme.PiPlayerTheme
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.Rule
 import org.junit.Test
@@ -46,6 +58,51 @@ class SongsContentTest {
         Song(1, "file:///1.mp3", "Ёжик в тумане", "Сказки", null, 125_000),
         Song(2, "file:///2.mp3", "Halo", null, null, null),
     )
+
+    @Test
+    fun hiddenRowDetailsLeaveThePlayingStateMissingReasonsAndTapAvailable() {
+        val rows = mutableStateOf(LibraryRowOptions(
+            setOf(LibraryRowRole.ARTWORK, LibraryRowRole.ARTIST, LibraryRowRole.DURATION),
+        ))
+        val song = songs.first().copy(reasons = MissingReasons.ALBUM, skipped = true)
+        var tapped: Song? = null
+        compose.setContent {
+            PiPlayerTheme(libraryRows = rows.value) {
+                SongsContent(SongsState.Loaded(listOf(song)), {}, {}, { _, value -> tapped = value }, currentSongId = song.id)
+            }
+        }
+        compose.onNodeWithText(song.title)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, text(R.string.song_playing)))
+            .performClick()
+        assertThat(tapped).isEqualTo(song)
+        val titleLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNode(hasText(song.title) and hasTestTag("library_row_title"), useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(titleLayouts) }
+        assertThat(titleLayouts.single().layoutInput.style.fontWeight).isEqualTo(FontWeight.Bold)
+        compose.onNodeWithTag("library_row_artwork", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText(checkNotNull(song.artist), substring = true).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.reason_album), substring = true).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.reason_skipped), substring = true).assertIsDisplayed()
+
+        compose.runOnIdle { rows.value = LibraryRowOptions() }
+        compose.onNodeWithTag("library_row_artwork", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText(checkNotNull(song.artist), substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun thePlayingTrackKeepsItsTitleAlignedWithOtherLibraryRows() {
+        val rows = LibraryRowOptions(setOf(LibraryRowRole.ARTWORK, LibraryRowRole.ARTIST, LibraryRowRole.DURATION))
+        compose.setContent {
+            PiPlayerTheme(libraryRows = rows) {
+                SongsContent(SongsState.Loaded(songs), {}, {}, { _, _ -> }, currentSongId = songs.first().id)
+            }
+        }
+
+        val titles = songs.map { song ->
+            compose.onNode(hasText(song.title) and hasTestTag("library_row_title"), useUnmergedTree = true).getBoundsInRoot()
+        }
+        assertThat(titles.first().left).isEqualTo(titles.last().left)
+    }
 
     @Test
     fun withoutThePermissionAButtonAsksForIt() {

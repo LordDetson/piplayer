@@ -1,5 +1,7 @@
 package io.github.lorddetson.piplayer.ui.player
 
+import io.github.lorddetson.piplayer.ui.theme.artworkShape
+
 import androidx.annotation.OptIn
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -113,7 +115,7 @@ fun MiniPlayer(
     fun restore(id: String) = edit { it.copy(hidden = it.hidden - MiniPlayerElement.byId.getValue(id)) }
     val hidden = MiniPlayerElement.entries.filter(panel.hidden::contains).map(MiniPlayerElement::id)
     val artwork: @Composable (Modifier) -> Unit = { press ->
-        CoverImage(cover, press.clip(RoundedCornerShape(6.dp)), placeholderName = coverName)
+        CoverImage(cover, press.clip(artworkShape(RoundedCornerShape(6.dp))), placeholderName = coverName)
     }
     val details: @Composable (Modifier, Boolean) -> Unit = { press, split ->
         Column(press.fillMaxWidth()) {

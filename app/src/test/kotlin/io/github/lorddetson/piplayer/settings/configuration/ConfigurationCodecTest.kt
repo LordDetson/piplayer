@@ -32,6 +32,34 @@ import org.junit.jupiter.api.Test
 
 class ConfigurationCodecTest {
     @Test
+    fun `version four accepts shapes and library row options in a theme layout`() {
+        val document = """{"version":4,"appearance":{"builtInOverrides":{"dark":{
+            "shapes":{"surface":"rounded","artwork":"square"},"libraryRows":{"hidden":["artist"]}
+        }}}}"""
+        val result = ConfigurationCodec.decode(document.byteInputStream())
+        assertThat(result).isInstanceOf(ConfigurationRead.Loaded::class.java)
+    }
+
+    @Test
+    fun `full configuration strictly validates scoped visual options`() {
+        fun document(version: Int, options: String) =
+            """{"version":$version,"appearance":{"builtInOverrides":{"dark":{$options}}}}"""
+        for (options in listOf(
+            """"shapes":{"surface":"circle"}""",
+            """"shapes":{"artwork":null}""",
+            """"libraryRows":{"hidden":["unavailable"]}""",
+            """"libraryRows":{"hidden":["year","year"]}""",
+            """"libraryRows":{"hidden":false}""",
+            """"libraryRows":[]""",
+        )) {
+            assertThat(read(document(4, options))).describedAs(options).isEqualTo(ConfigurationRead.Invalid)
+        }
+        assertThat(read(document(3, """"libraryRows":null"""))).isEqualTo(ConfigurationRead.Invalid)
+        assertThat(read(document(4, """"shapes":null,"libraryRows":null""")))
+            .isInstanceOf(ConfigurationRead.Loaded::class.java)
+    }
+
+    @Test
     fun `portable document preserves explicit resets and stable identifiers`() {
         val patch = ConfigurationPatch(
             language = AppLanguage.RUSSIAN,
@@ -171,7 +199,7 @@ class ConfigurationCodecTest {
 
     @Test
     fun `input is bounded and read outcomes are distinct`() {
-        assertThat(read("{\"version\":4,\"future\":true}")).isEqualTo(ConfigurationRead.UnsupportedVersion)
+        assertThat(read("{\"version\":5,\"future\":true}")).isEqualTo(ConfigurationRead.UnsupportedVersion)
         assertThat(read("{\"version\":\"3\"}")).isEqualTo(ConfigurationRead.Invalid)
         assertThat(read("{}")).isEqualTo(ConfigurationRead.Invalid)
         assertThat(read("{\"version\":1}{}")).isEqualTo(ConfigurationRead.Invalid)

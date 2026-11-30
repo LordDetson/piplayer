@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -74,6 +75,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.MediaController
 import io.github.lorddetson.piplayer.R
 import io.github.lorddetson.piplayer.settings.NowPlayingElement
 import io.github.lorddetson.piplayer.settings.NowPlayingLayout
@@ -119,7 +121,7 @@ fun NowPlaying(
     coverName: String? = null,
     /** The current song's favorite toggle (docs/library.md §15.2); null for an opened file or no song. */
     favorite: FavoriteState? = null,
-    /** The entries of "More options", the current song's track menu (docs/playback.md §9.1); null hides the button. */
+    /** The current song's track menu entries in "More options" (docs/playback.md §9.1). */
     more: (@Composable (close: () -> Unit) -> Unit)? = null,
     layout: NowPlayingLayout = NowPlayingLayout.STANDARD,
     onPanelSaveFailed: suspend () -> Unit = {},
@@ -162,12 +164,31 @@ fun NowPlaying(
     var timerOpen by rememberSaveable { mutableStateOf(false) }
     val openTimer = onOpenSleepTimer ?: { timerOpen = true }
     var gestureMenuOpen by remember { mutableStateOf(false) }
+    val optionsPlayer = (player as? MediaController)?.takeIf {
+        item.mediaItem != null && it.canChangePlaybackOptions()
+    }
+    var playbackOptionsOpen by rememberSaveable(optionsPlayer != null) { mutableStateOf(false) }
+    val menuItems: (@Composable (() -> Unit) -> Unit)? = if (more != null || optionsPlayer != null) {
+        { closeMenu ->
+            if (optionsPlayer != null) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.playback_options_title)) },
+                    onClick = {
+                        closeMenu()
+                        playbackOptionsOpen = true
+                    },
+                    modifier = Modifier.testTag("playback-options-menu"),
+                )
+            }
+            more?.invoke(closeMenu)
+        }
+    } else null
     val available = NowPlayingElement.entries.filter { element ->
         when (element) {
             NowPlayingElement.IDENTIFY -> canIdentify
             NowPlayingElement.FAVORITE -> favorite != null
             NowPlayingElement.QUEUE -> onOpenQueue != null
-            NowPlayingElement.MORE -> more != null
+            NowPlayingElement.MORE -> menuItems != null
             NowPlayingElement.EQUALIZER -> controls.openEqualizer != null
             else -> true
         }
@@ -183,7 +204,7 @@ fun NowPlaying(
                     UiControlIcon(painterResource(R.drawable.ic_queue), stringResource(R.string.queue_open))
                 }
             }
-            NowPlayingElement.MORE -> more?.let { TrackMenuButton(it, press) }
+            NowPlayingElement.MORE -> menuItems?.let { TrackMenuButton(it, press) }
             NowPlayingElement.SHUFFLE -> ShuffleButton(player, press)
             NowPlayingElement.PREVIOUS -> PreviousButton(player, press)
             NowPlayingElement.PLAY_PAUSE -> PlayPauseButton(player, press, large = true)
@@ -202,7 +223,7 @@ fun NowPlaying(
             }
             NowPlayingElement.FAVORITE -> favorite?.onToggle
             NowPlayingElement.QUEUE -> onOpenQueue
-            NowPlayingElement.MORE -> more?.let { { gestureMenuOpen = true } }
+            NowPlayingElement.MORE -> menuItems?.let { { gestureMenuOpen = true } }
             NowPlayingElement.PREVIOUS -> player?.let { { if (it.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS)) it.seekToPrevious() } }
             NowPlayingElement.NEXT -> player?.let { { if (it.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT)) it.seekToNext() } }
             NowPlayingElement.PLAY_PAUSE -> player?.let { { performPlaybackGesture(UiGestureAction(UiGestureActionId.PLAY_PAUSE), it) } }
@@ -342,11 +363,11 @@ fun NowPlaying(
             if (player != null && coverMotion.showQueue) {
                 QueuePreview(player, Modifier.fillMaxSize().graphicsLayer { translationY = -(1f - coverMotion.progress) * size.height })
             }
-            if (more != null && gestureMenuOpen) {
+            if (menuItems != null && gestureMenuOpen) {
                 Box(Modifier.align(Alignment.TopEnd).windowInsetsPadding(contentInsets).padding(top = 8.dp)) {
                     Box(Modifier.size(48.dp)) {
                         DropdownMenu(expanded = true, onDismissRequest = { gestureMenuOpen = false }) {
-                            more { gestureMenuOpen = false }
+                            menuItems { gestureMenuOpen = false }
                         }
                     }
                 }
@@ -354,6 +375,7 @@ fun NowPlaying(
         }
     }
     if (timerOpen) SleepTimerSheet(controls) { timerOpen = false }
+    if (optionsPlayer != null && playbackOptionsOpen) PlaybackOptionsSheet(optionsPlayer) { playbackOptionsOpen = false }
 }
 
 @Composable

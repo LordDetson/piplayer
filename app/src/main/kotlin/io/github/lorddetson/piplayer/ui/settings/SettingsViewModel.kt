@@ -21,13 +21,16 @@ import io.github.lorddetson.piplayer.settings.AppLanguageChange
 import io.github.lorddetson.piplayer.settings.AppLanguageSettings
 import io.github.lorddetson.piplayer.settings.Appearance
 import io.github.lorddetson.piplayer.settings.AppearanceSettings
+import io.github.lorddetson.piplayer.settings.ArtworkShapePreset
 import io.github.lorddetson.piplayer.settings.CustomTheme
 import io.github.lorddetson.piplayer.settings.CustomThemesSettings
 import io.github.lorddetson.piplayer.settings.CustomThemeWrite
 import io.github.lorddetson.piplayer.settings.HiddenFiles
+import io.github.lorddetson.piplayer.settings.LibraryRowRole
 import io.github.lorddetson.piplayer.settings.LibrarySettings
 import io.github.lorddetson.piplayer.settings.NowPlayingLayout
 import io.github.lorddetson.piplayer.settings.ProtectedField
+import io.github.lorddetson.piplayer.settings.SurfaceShapePreset
 import io.github.lorddetson.piplayer.settings.TagWritingOptions
 import io.github.lorddetson.piplayer.settings.TagWritingSettings
 import io.github.lorddetson.piplayer.settings.ThemeMode
@@ -146,6 +149,14 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     internal fun setThemeAutomaticText(enabled: Boolean) = editTheme { it.copy(automaticText = enabled) }
 
+    internal fun selectSurfaceShape(shape: SurfaceShapePreset) = editTheme { it.copy(shapes = it.shapes.copy(surface = shape)) }
+
+    internal fun selectArtworkShape(shape: ArtworkShapePreset) = editTheme { it.copy(shapes = it.shapes.copy(artwork = shape)) }
+
+    internal fun setLibraryRowRoleVisible(role: LibraryRowRole, visible: Boolean) = editTheme {
+        it.copy(libraryRows = it.libraryRows.withVisibility(role, visible))
+    }
+
     private fun editTheme(change: (ThemeEditorDraft) -> ThemeEditorDraft) {
         val draft = themeEditor.value?.takeUnless(ThemeEditorDraft::saving) ?: return
         themeEditor.value = change(draft).copy(saveError = null)
@@ -209,7 +220,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         val theme = CustomTheme(draft.name, draft.source.theme, draft.palette, draft.font)
         // An accepted write owns the file even if Settings was removed while DataStore was committing.
         themeEditorWrites.launch {
-            val result = appearance.saveThemeVariant(draft.source, theme)
+            val result = appearance.saveThemeVariant(draft.source, theme, draft.shapes, draft.libraryRows)
             if (result == ThemeVariantSave.SAVED) draft.ownedFontFile?.let { themeFontFiles.adopt(it) }
             val current = themeEditor.value
             if (current == null || current.identity !== draft.identity) {
@@ -334,6 +345,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 miniPlayer = theme.miniPlayer,
                 navigation = theme.navigation,
                 canvases = theme.canvases,
+                shapes = theme.shapes,
+                libraryRows = theme.libraryRows,
             )) {
                 is ThemeApplyResult.Applied -> {
                     lastThemeImport.value = result.undo

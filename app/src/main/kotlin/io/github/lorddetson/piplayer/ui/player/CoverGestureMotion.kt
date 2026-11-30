@@ -19,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -38,6 +39,7 @@ import io.github.lorddetson.piplayer.settings.UiGestureTarget
 import io.github.lorddetson.piplayer.settings.UiGestureTimeline
 import io.github.lorddetson.piplayer.settings.UiGestureTransform
 import io.github.lorddetson.piplayer.ui.customization.stockGesture
+import io.github.lorddetson.piplayer.ui.theme.artworkShape
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -336,7 +338,7 @@ internal fun SwipeCoverArtwork(
     nearby: Map<TrackSwipeEntry, ImageBitmap?>,
 ) {
     val shown = motion.track
-    val shape = RoundedCornerShape(12.dp)
+    val shape = artworkShape(RoundedCornerShape(12.dp))
     Box(modifier.testTag(if (cover != null) PlayerTags.COVER else PlayerTags.COVER_PLACEHOLDER)) {
         if (shown == null) {
             CoverImage(
@@ -362,7 +364,7 @@ internal fun SwipeCoverArtwork(
 }
 
 private fun Modifier.coverPose(
-    corners: RoundedCornerShape,
+    corners: Shape,
     transform: () -> UiGestureTransform,
 ): Modifier = graphicsLayer {
     val pose = transform()

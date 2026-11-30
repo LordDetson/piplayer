@@ -37,6 +37,9 @@ import androidx.lifecycle.withResumed
 import io.github.lorddetson.piplayer.R
 import io.github.lorddetson.piplayer.nativelib.taglib.Id3v1WritePolicy
 import io.github.lorddetson.piplayer.settings.NowPlayingLayout
+import io.github.lorddetson.piplayer.settings.LibraryRowOptions
+import io.github.lorddetson.piplayer.settings.ThemeOptionsJson
+import io.github.lorddetson.piplayer.settings.ThemeShapes
 import io.github.lorddetson.piplayer.settings.ThemeMode
 import io.github.lorddetson.piplayer.settings.configuration.ConfigurationChange
 import io.github.lorddetson.piplayer.settings.configuration.ConfigurationPreview
@@ -44,6 +47,7 @@ import io.github.lorddetson.piplayer.settings.configuration.ConfigurationSection
 import io.github.lorddetson.piplayer.tagging.write.TagCoverPreset
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 
@@ -219,6 +223,7 @@ private fun ConfigurationSection.label() = when (this) {
     ConfigurationSection.LIBRARY -> R.string.settings_library
     ConfigurationSection.TAG_WRITING -> R.string.tag_writing_settings
     ConfigurationSection.SLEEP_TIMER -> R.string.player_sleep_timer
+    ConfigurationSection.PLAYBACK -> R.string.playback_options_title
     ConfigurationSection.APPEARANCE -> R.string.settings_appearance
 }
 
@@ -236,12 +241,18 @@ private fun ConfigurationChangeRow(change: ConfigurationChange, themeNames: Map<
         "sleepTimer.hours" -> stringResource(R.string.timer_hours)
         "sleepTimer.minutes" -> stringResource(R.string.timer_minutes)
         "sleepTimer.finishTrack" -> stringResource(R.string.timer_finish_track)
+        "playback.speedPercent" -> stringResource(R.string.playback_options_speed)
+        "playback.pitchSemitones" -> stringResource(R.string.playback_options_pitch)
+        "playback.skipSilence" -> stringResource(R.string.playback_options_skip_silence)
         "appearance.builtInTheme" -> stringResource(R.string.settings_theme)
         "appearance.activeTheme" -> stringResource(R.string.configuration_active_theme)
         "appearance.nowPlayingMoodBackground" -> stringResource(R.string.settings_now_playing_mood_background)
         else -> themeSettingLabel(change.path, themeNames) ?: change.path
     }
-    val summary = remember(change) { configurationLeafChanges(change.before, change.after).take(2).toList() }
+    val summary = remember(change) {
+        if (themeVisualField(change.path) == null) configurationLeafChanges(change.before, change.after).take(2).toList()
+        else listOf(ConfigurationLeafChange("", change.before, change.after))
+    }
     var expanded by rememberSaveable { mutableStateOf(false) }
     Column(
         Modifier.testTag("configuration_change_${change.path.replace('.', '_')}"),
@@ -305,6 +316,9 @@ private fun ConfigurationChangeDetails(change: ConfigurationChange, themeNames: 
 
 private const val DETAILS_PAGE_SIZE = 20
 
+private fun themeVisualField(path: String): String? = path.takeIf { it.startsWith("appearance.") }
+    ?.substringAfterLast('.')?.takeIf { it == "shapes" || it == "libraryRows" }
+
 @Composable
 private fun themeSettingLabel(path: String, themeNames: Map<String, String>): String? {
     val parts = path.split('.')
@@ -319,6 +333,8 @@ private fun themeSettingLabel(path: String, themeNames: Map<String, String>): St
         "name" -> stringResource(R.string.configuration_theme_name)
         "base" -> stringResource(R.string.configuration_theme_base)
         "presentation" -> stringResource(R.string.settings_now_playing_layout)
+        "shapes" -> stringResource(R.string.theme_editor_shapes)
+        "libraryRows" -> stringResource(R.string.theme_editor_library_rows)
         else -> parts.drop(3).joinToString(".")
     }
     return stringResource(R.string.configuration_theme_setting, theme, field)
@@ -330,11 +346,28 @@ private fun configurationValue(
     value: JsonElement?,
     themeNames: Map<String, String>,
     firstDifference: Int,
-): String = when (value) {
-    null -> stringResource(R.string.configuration_not_set)
-    JsonNull -> stringResource(R.string.configuration_none)
-    is JsonPrimitive -> configurationScalar(path, value, themeNames, firstDifference)
-    else -> value.toString().previewSnippet(firstDifference)
+): String {
+    when (themeVisualField(path)) {
+        "shapes" -> {
+            val shapes = (value as? JsonObject)?.let(ThemeOptionsJson::readShapes) ?: ThemeShapes()
+            return listOf(
+                stringResource(R.string.theme_option_summary, stringResource(R.string.theme_editor_surface_shape),
+                    stringResource(shapePresetLabel(shapes.surface.id))),
+                stringResource(R.string.theme_option_summary, stringResource(R.string.theme_editor_artwork_shape),
+                    stringResource(shapePresetLabel(shapes.artwork.id))),
+            ).joinToString(" · ")
+        }
+        "libraryRows" -> {
+            val rows = (value as? JsonObject)?.let(ThemeOptionsJson::readLibraryRows) ?: LibraryRowOptions()
+            return hiddenLibraryRowLabels(rows)
+        }
+    }
+    return when (value) {
+        null -> stringResource(R.string.configuration_not_set)
+        JsonNull -> stringResource(R.string.configuration_none)
+        is JsonPrimitive -> configurationScalar(path, value, themeNames, firstDifference)
+        else -> value.toString().previewSnippet(firstDifference)
+    }
 }
 
 @Composable

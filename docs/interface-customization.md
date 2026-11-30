@@ -17,14 +17,14 @@ the failure. Undo is available after a successful application.
 
 The standalone theme package carries palettes and layouts. Version 10 adds saved gesture assignments, recorded
 paths and animation keyframes (PIM-111). The app's editor remains the ordinary way to change those values.
-The full configuration adds general app settings (PIM-112). PIM-71 accepts these existing formats. Theme shapes
-and user-defined composition of library rows are tracked separately in PIM-113.
+The full configuration adds general app settings (PIM-112). PIM-71 accepts these existing formats. PIM-113 adds
+theme shapes and library row visibility to both formats.
 
 ### Portable configuration
 
 In Settings, export a configuration to a JSON document or open one to review the changes before applying it.
 The configuration contains the app language, library filters and legacy tag encoding preference, list sorting and
-display modes, tag writing preferences, sleep timer defaults, and appearance. Appearance includes the eight
+display modes, tag writing preferences, sleep timer defaults, playback options, and appearance. Appearance includes the eight
 built-in themes' saved overrides, all saved custom themes, the active selection, and the last selected built-in
 theme. Layouts carry component positions, styles, gestures, recorded paths and animation keyframes.
 
@@ -34,6 +34,14 @@ single surface, and a gesture profile each replace that complete value. Arrays w
 order. A JSON `null` clears a layout override or an inherited palette color. The importer validates the result with
 the settings already on the device, including the gestures available on each affected panel.
 Some actions, such as opening the equalizer, require a device that provides that capability.
+
+Configuration version 4 includes playback preferences for local tracks. In the Now Playing menu, Playback options
+sets speed from 25 to 300 percent, pitch from -12 to +12 semitones, and silence skipping. Speed and pitch are
+independent. The speed gestures change the same setting as the sheet. Defaults are 100 percent, zero semitones
+and silence skipping off. The three portable fields are `playback.speedPercent`, `playback.pitchSemitones` and
+`playback.skipSilence`. Omitted fields retain local choices, including when importing versions 1 through 3.
+Radio starts with neutral options and the player restores local preferences on the next local track. Standard
+external playback commands continue to affect the current session.
 
 The following file sets the minimum track duration to zero.
 
@@ -49,7 +57,7 @@ The following file sets the minimum track duration to zero.
 The configuration covers preferences. Music, playlists, playback state, permissions and online service consents
 are managed separately. System and bundled theme fonts are portable. A custom font file remains on the device
 that imported it. Import preserves a local font when the theme's font is omitted and uses the system font for a
-new theme without a font setting. The separate single-theme package continues to support versions 1 through 10.
+new theme without a font setting. The separate single-theme package supports versions 1 through 11.
 
 The complete configuration document can be up to 4 MiB. Settings checks this limit before opening the file picker
 for export.
@@ -204,6 +212,37 @@ an already saved theme that can no longer be displayed uses the standard present
 
 A shared data package carries declarative settings and assets. The forum build's executable plugins are tracked
 by PIM-101. Their format and permissions are decided independently.
+
+### Shapes and library rows
+
+The theme editor previews independent surface and artwork shapes. Surface presets apply to Material surfaces.
+Artwork presets apply to covers on library list rows, Now Playing and the mini player, including both covers
+during a Now Playing gesture. Grid tiles keep their own presentation. The presets for surfaces are
+`stock`, `square` and `rounded`. Artwork also supports `circle`. Stock keeps the usual shape on each surface.
+
+Each theme can hide artwork, artist, duration, year, album count and track count where they appear in library
+list rows. Titles, playback state, missing information and Skip, unavailable notices, folder search paths and
+row actions remain available. The editor previews the choices with sample rows and saves a separate named
+theme. Cancel leaves the source theme as it was.
+
+Standalone theme package version 11 accepts the two optional units shown below. An omitted unit uses stock in
+the imported theme, including in versions 1 through 10. Existing rules for inheriting omitted layouts still
+apply. Unknown shape and row identifiers and duplicate entries in `hidden` invalidate the file.
+
+```json
+{
+  "version": 11,
+  "name": "Clear Lines",
+  "base": "graphite",
+  "shapes": { "surface": "square", "artwork": "circle" },
+  "libraryRows": { "hidden": ["artist", "duration"] }
+}
+```
+
+Full configuration version 4 accepts the same units in each built-in override and saved theme layout. The
+units replace their full value. An omitted unit preserves the current value, or uses stock for a new theme.
+A JSON `null` resets that unit to stock. Omitted presets inside a supplied `shapes` object use `stock`.
+The supported row role IDs are `artwork`, `artist`, `duration`, `year`, `album_count` and `track_count`.
 
 ### Theme package version 1
 

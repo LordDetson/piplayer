@@ -16,6 +16,7 @@ import io.github.lorddetson.piplayer.settings.NowPlayingLayout
 import io.github.lorddetson.piplayer.settings.NowPlayingPanelDocument
 import io.github.lorddetson.piplayer.settings.ThemeFontSelection
 import io.github.lorddetson.piplayer.settings.ThemeMode
+import io.github.lorddetson.piplayer.settings.ThemeOptionsJson
 import io.github.lorddetson.piplayer.settings.UiCanvasLayout
 import io.github.lorddetson.piplayer.settings.UiGestureProfile
 import io.github.lorddetson.piplayer.settings.UiSurface
@@ -50,6 +51,7 @@ internal object ConfigurationCodec {
     private const val BASE_VERSION = 1
     private const val CUSTOM_TABS_VERSION = 2
     private const val FOLDERS_MODE_VERSION = 3
+    private const val PORTABLE_OPTIONS_VERSION = 4
     private const val BUILT_IN = "built_in"
 
     private val languages = mapOf(AppLanguage.SYSTEM to "system", AppLanguage.ENGLISH to "en", AppLanguage.RUSSIAN to "ru")
@@ -84,7 +86,11 @@ internal object ConfigurationCodec {
         val document = orderedObject {
             val hasCustomTabs = patch.library.customTabs.isNotEmpty() || patch.library.customTabOrder != null ||
                 patch.appearance.referencedCustomTabIds().isNotEmpty()
+            val hasThemeOptions = (patch.appearance.builtInOverrides.values.asSequence() +
+                patch.appearance.savedThemes.values.asSequence().map(SavedThemePatch::layout))
+                .any { it.shapes != null || it.libraryRows != null }
             add("version", when {
+                hasThemeOptions || patch.playback != PlaybackOptionsPatch() -> PORTABLE_OPTIONS_VERSION
                 patch.library.foldersMode != null -> FOLDERS_MODE_VERSION
                 hasCustomTabs -> CUSTOM_TABS_VERSION
                 else -> BASE_VERSION
@@ -100,6 +106,7 @@ internal object ConfigurationCodec {
                 add("minutes", patch.sleepTimer.minutes)
                 add("finishTrack", patch.sleepTimer.finishTrack)
             })
+            addObject("playback", playbackOptionsJson(patch.playback))
             addObject("appearance", appearanceJson(patch.appearance))
         }
         val result = formatted.encodeToString(document) + "\n"
@@ -122,7 +129,7 @@ internal object ConfigurationCodec {
             val text = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes, 0, length)).toString()
             val document = ConfigurationJsonReader(text).read()
             val version = document["version"]?.documentInt() ?: return ConfigurationRead.Invalid
-            if (version !in BASE_VERSION..FOLDERS_MODE_VERSION) return ConfigurationRead.UnsupportedVersion
+            if (version !in BASE_VERSION..PORTABLE_OPTIONS_VERSION) return ConfigurationRead.UnsupportedVersion
             ConfigurationRead.Loaded(readPatch(document, version))
         } catch (_: CharacterCodingException) {
             ConfigurationRead.Invalid
@@ -149,7 +156,8 @@ internal object ConfigurationCodec {
 
     private fun readPatch(value: JsonElement, version: Int): ConfigurationPatch {
         val allowCustomTabs = version >= CUSTOM_TABS_VERSION
-        val root = value.documentObject("version", "language", "library", "tagWriting", "sleepTimer", "appearance")
+        val root = value.documentObject("version", "language", "library", "tagWriting", "sleepTimer", "appearance", "playback")
+        require(version >= PORTABLE_OPTIONS_VERSION || "playback" !in root)
         val writing = root["tagWriting"]?.documentObject("id3v1", "cover").orEmpty()
         val timer = root["sleepTimer"]?.documentObject("hours", "minutes", "finishTrack").orEmpty()
         val library = root["library"]?.let { readLibrary(it, version) } ?: LibraryPatch()
@@ -165,7 +173,10 @@ internal object ConfigurationCodec {
                 minutes = timer["minutes"]?.documentInt()?.also { require(it in 0..59) },
                 finishTrack = timer["finishTrack"]?.documentBoolean(),
             ),
-            appearance = root["appearance"]?.let { readAppearance(it, library.customTabs.keys.takeIf { allowCustomTabs }) }
+            playback = root["playback"]?.let(::readPlaybackOptions) ?: PlaybackOptionsPatch(),
+            appearance = root["appearance"]?.let {
+                readAppearance(it, library.customTabs.keys.takeIf { allowCustomTabs }, version)
+            }
                 ?: AppearancePatch(),
         )
         require(allowCustomTabs || patch.appearance.referencedCustomTabIds().isEmpty())
@@ -259,7 +270,7 @@ internal object ConfigurationCodec {
         })
     }
 
-    private fun readAppearance(value: JsonElement, definedTabs: Set<String>?): AppearancePatch {
+    private fun readAppearance(value: JsonElement, definedTabs: Set<String>?, version: Int): AppearancePatch {
         val options = value.documentObject("builtInTheme", "activeTheme", "nowPlayingMoodBackground", "builtInOverrides", "savedThemes")
         return AppearancePatch(
             builtInTheme = options["builtInTheme"]?.let { themeModes.knownId(it.documentString()) },
@@ -268,13 +279,13 @@ internal object ConfigurationCodec {
             },
             nowPlayingMoodBackground = options["nowPlayingMoodBackground"]?.documentBoolean(),
             builtInOverrides = options["builtInOverrides"]?.asObject().orEmpty()
-                .mapEntries(themeModes::knownId) { _, layout -> readLayout(layout, definedTabs) },
+                .mapEntries(themeModes::knownId) { _, layout -> readLayout(layout, definedTabs, version) },
             savedThemes = options["savedThemes"]?.asObject().orEmpty()
-                .mapEntries(::checkedThemeId) { _, theme -> readSavedTheme(theme, definedTabs) },
+                .mapEntries(::checkedThemeId) { _, theme -> readSavedTheme(theme, definedTabs, version) },
         )
     }
 
-    private fun readSavedTheme(value: JsonElement, definedTabs: Set<String>?): SavedThemePatch {
+    private fun readSavedTheme(value: JsonElement, definedTabs: Set<String>?, version: Int): SavedThemePatch {
         val fields = value.documentObject("name", "base", "palette", "font", "layout")
         return SavedThemePatch(
             name = fields["name"]?.documentString()?.also { require(validConfigurationThemeName(it)) },
@@ -284,7 +295,7 @@ internal object ConfigurationCodec {
                 if (id == "system") ThemeFontSelection.System
                 else ThemeFontSelection.BuiltIn(id).also { require(CustomThemesSettings.isValidFont(it)) }
             },
-            layout = fields["layout"]?.let { readLayout(it, definedTabs) } ?: ThemeLayoutPatch(),
+            layout = fields["layout"]?.let { readLayout(it, definedTabs, version) } ?: ThemeLayoutPatch(),
         )
     }
 
@@ -300,10 +311,15 @@ internal object ConfigurationCodec {
             }
         })
         addExplicit("gestures", patch.gestures) { writeUnit(UiGestureProfile.serializer(), it) }
+        addExplicit("shapes", patch.shapes, ThemeOptionsJson::writeShapes)
+        addExplicit("libraryRows", patch.libraryRows, ThemeOptionsJson::writeLibraryRows)
     }
 
-    private fun readLayout(value: JsonElement, definedTabs: Set<String>?): ThemeLayoutPatch {
-        val fields = value.documentObject("presentation", "library", "player", "miniPlayer", "navigation", "canvases", "gestures")
+    private fun readLayout(value: JsonElement, definedTabs: Set<String>?, version: Int): ThemeLayoutPatch {
+        val fields = value.documentObject(
+            "presentation", "library", "player", "miniPlayer", "navigation", "canvases", "gestures", "shapes", "libraryRows",
+        )
+        require(version >= PORTABLE_OPTIONS_VERSION || "shapes" !in fields && "libraryRows" !in fields)
         return ThemeLayoutPatch(
             presentation = fields["presentation"].explicit { presentations.knownId(it.documentString()) },
             library = fields["library"].explicit {
@@ -319,6 +335,8 @@ internal object ConfigurationCodec {
                     element.readUnit(UiCanvasLayout.serializer()).also { require(it.isValid) })
             },
             gestures = fields["gestures"].explicit { it.readUnit(UiGestureProfile.serializer()).also { gestures -> require(gestures.isValid) } },
+            shapes = fields["shapes"].explicit(ThemeOptionsJson::readShapes),
+            libraryRows = fields["libraryRows"].explicit(ThemeOptionsJson::readLibraryRows),
         )
     }
 

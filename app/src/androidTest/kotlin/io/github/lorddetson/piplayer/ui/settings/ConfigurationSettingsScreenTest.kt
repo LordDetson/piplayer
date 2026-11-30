@@ -15,6 +15,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -42,6 +43,7 @@ import io.github.lorddetson.piplayer.settings.LibrarySettings
 import io.github.lorddetson.piplayer.settings.ListSorts
 import io.github.lorddetson.piplayer.settings.SettingsFiles
 import io.github.lorddetson.piplayer.settings.ThemeMode
+import io.github.lorddetson.piplayer.settings.ThemeOptionsSettings
 import io.github.lorddetson.piplayer.settings.UiCanvasBounds
 import io.github.lorddetson.piplayer.settings.UiCanvasItem
 import io.github.lorddetson.piplayer.settings.UiCanvasLayout
@@ -165,7 +167,10 @@ class ConfigurationSettingsScreenTest {
         click("configuration_export")
         await("configuration_status")
         val exported = Json.parseToJsonElement(document.readText()).jsonObject
-        assertThat(exported.getValue("version")).isEqualTo(JsonPrimitive(3))
+        assertThat(exported.getValue("version")).isEqualTo(JsonPrimitive(4))
+        assertThat(exported.getValue("playback").jsonObject.keys).containsExactlyInAnyOrder(
+            "speedPercent", "pitchSemitones", "skipSilence",
+        )
         val exportedLibrary = exported.getValue("library").jsonObject
         assertThat(exportedLibrary.getValue("showSystemSounds").jsonPrimitive.boolean).isFalse()
         val changedLibrary = JsonObject(exportedLibrary + ("showSystemSounds" to JsonPrimitive(true)))
@@ -220,6 +225,54 @@ class ConfigurationSettingsScreenTest {
             runBlocking {
                 SettingsFiles.edit(settings) { preferences ->
                     if (previous == null) preferences.remove(key) else preferences[key] = previous
+                }
+            }
+        }
+    }
+
+    @Test
+    fun visualOptionsPreviewShowsLocalizedPresetsAndStockResets() {
+        val keys = listOf(
+            ThemeOptionsSettings.shapesKey(ThemeMode.DARK.stored),
+            ThemeOptionsSettings.libraryRowsKey(ThemeMode.DARK.stored),
+        )
+        val original = runBlocking { settings.data.first() }
+        runBlocking { SettingsFiles.edit(settings) { preferences -> keys.forEach { preferences.remove(it) } } }
+        val activity = compose.activity
+        fun assertSummary(unit: String, description: Int, value: String) {
+            val tag = "configuration_change_appearance_builtInOverrides_dark_$unit"
+            await(tag)
+            compose.onNode(hasText(activity.getString(description, value)) and hasAnyAncestor(hasTestTag(tag))).assertExists()
+        }
+        fun shapes(surface: Int, artwork: Int) = listOf(
+            activity.getString(R.string.theme_option_summary,
+                activity.getString(R.string.theme_editor_surface_shape), activity.getString(surface)),
+            activity.getString(R.string.theme_option_summary,
+                activity.getString(R.string.theme_editor_artwork_shape), activity.getString(artwork)),
+        ).joinToString(" · ")
+
+        try {
+            document.writeText("""{"version":4,"appearance":{"builtInOverrides":{"dark":{
+                "shapes":{"surface":"square","artwork":"circle"},"libraryRows":{"hidden":["artist"]}
+            }}}}""")
+            click("configuration_import")
+            assertSummary("shapes", R.string.configuration_after, shapes(R.string.theme_shape_square, R.string.theme_shape_circle))
+            assertSummary("libraryRows", R.string.configuration_after,
+                activity.getString(R.string.theme_rows_hidden, activity.getString(R.string.details_field_artist)))
+            compose.onNodeWithTag("configuration_apply").performClick()
+            await("configuration_undo")
+
+            document.writeText("""{"version":4,"appearance":{"builtInOverrides":{"dark":{"shapes":null,"libraryRows":null}}}}""")
+            click("configuration_import")
+            assertSummary("shapes", R.string.configuration_after, shapes(R.string.theme_shape_stock, R.string.theme_shape_stock))
+            assertSummary("libraryRows", R.string.configuration_after, activity.getString(R.string.theme_rows_all_visible))
+            compose.onNodeWithTag("configuration_cancel").performClick()
+        } finally {
+            runBlocking {
+                SettingsFiles.edit(settings) { preferences ->
+                    for (key in keys) {
+                        original[key]?.let { preferences[key] = it } ?: preferences.remove(key)
+                    }
                 }
             }
         }

@@ -1,9 +1,11 @@
 package io.github.lorddetson.piplayer.ui.settings
 
 import io.github.lorddetson.piplayer.settings.Appearance
+import io.github.lorddetson.piplayer.settings.LibraryRowOptions
 import io.github.lorddetson.piplayer.settings.ThemeFontSelection
 import io.github.lorddetson.piplayer.settings.ThemePackageCodec
 import io.github.lorddetson.piplayer.settings.ThemePalette
+import io.github.lorddetson.piplayer.settings.ThemeShapes
 
 internal enum class ThemeColorRole { ACCENT, BACKGROUND, SURFACE, TEXT }
 
@@ -29,6 +31,8 @@ internal data class ThemeEditorDraft(
     val colors: Map<ThemeColorRole, ThemeColorDraft> = (source.customTheme?.palette ?: ThemePalette()).draftColors(),
     val automaticText: Boolean = source.customTheme?.palette?.automaticText ?: true,
     val font: ThemeFontSelection = source.customTheme?.font ?: ThemeFontSelection.System,
+    val shapes: ThemeShapes = source.shapes,
+    val libraryRows: LibraryRowOptions = source.libraryRows,
     val ownedFontFile: String? = null,
     val fontOperation: ThemeFontOperation? = null,
     val fontError: Int? = null,

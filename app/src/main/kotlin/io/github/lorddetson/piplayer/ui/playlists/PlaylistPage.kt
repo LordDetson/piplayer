@@ -61,7 +61,9 @@ import io.github.lorddetson.piplayer.library.playlists.PlaylistItem
 import io.github.lorddetson.piplayer.library.songs.SongList
 import io.github.lorddetson.piplayer.ui.formatDuration
 import io.github.lorddetson.piplayer.ui.library.LibraryHost
+import io.github.lorddetson.piplayer.settings.LibraryRowRole
 import io.github.lorddetson.piplayer.ui.library.LibraryListRow
+import io.github.lorddetson.piplayer.ui.library.LibraryRowDetail
 import io.github.lorddetson.piplayer.ui.player.MiniPlayer
 import io.github.lorddetson.piplayer.library.songs.Song
 import io.github.lorddetson.piplayer.ui.songs.PermissionCard
@@ -336,9 +338,12 @@ private fun EntryRow(
 ) {
     val title = item.title ?: stringResource(R.string.playlist_unknown_title)
     val details = if (item.available) {
-        "${item.artist ?: stringResource(R.string.songs_unknown_artist)} · ${formatDuration(item.durationMs)}"
+        listOf(
+            LibraryRowDetail(LibraryRowRole.ARTIST, item.artist ?: stringResource(R.string.songs_unknown_artist)),
+            LibraryRowDetail(LibraryRowRole.DURATION, formatDuration(item.durationMs)),
+        )
     } else {
-        stringResource(R.string.playlist_unavailable)
+        listOf(LibraryRowDetail(null, stringResource(R.string.playlist_unavailable)))
     }
     val playingText = stringResource(R.string.song_playing)
     val moveUp = stringResource(R.string.queue_move_up)
@@ -351,7 +356,7 @@ private fun EntryRow(
             else -> MaterialTheme.colorScheme.onSurfaceVariant
         },
         titleFontWeight = if (playing) FontWeight.Bold else null,
-        details = { Text(details, modifier = it, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        details = details,
         leadingControl = {
             if (row.selecting) {
                 // Rows do not move while selected (docs/library.md §20.2, 3).

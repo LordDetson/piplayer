@@ -32,6 +32,7 @@ import io.github.lorddetson.piplayer.R
 import io.github.lorddetson.piplayer.covers.Covers
 import io.github.lorddetson.piplayer.library.Library
 import io.github.lorddetson.piplayer.library.songs.SongList
+import io.github.lorddetson.piplayer.settings.PlaybackOptionsStore
 import io.github.lorddetson.piplayer.tagging.write.playbackTagWriteGate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -81,6 +82,8 @@ class PlaybackService : MediaLibraryService() {
                 .apply { setSmallIcon(R.drawable.ic_notification) },
         )
         val player = PlaybackPlayer.builder(this).build()
+        val playbackOptions = ServicePlaybackOptions(player, PlaybackOptionsStore(this), mainScope)
+        playbackOptions.start()
         player.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
                 if (player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_ENDED) {
@@ -122,6 +125,7 @@ class PlaybackService : MediaLibraryService() {
             onRestoreEnded = tracker::endSaved,
             onRestoreFinished = tracker::finishSaved,
             onReplay = tracker::restart,
+            onPlaybackOptions = playbackOptions::change,
             onQueueRequest = saver::setQueue,
         ).also { callback = it }
         player.addListener(passGateListener)

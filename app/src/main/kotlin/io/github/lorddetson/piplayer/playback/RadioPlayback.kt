@@ -14,6 +14,8 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 object RadioPlayback {
     const val MEDIA_ID_PREFIX = "radio:"
 
+    internal fun isStation(mediaId: String?): Boolean = mediaId?.startsWith(MEDIA_ID_PREFIX) == true
+
     suspend fun play(context: Context, name: String, streamUrl: String): Boolean {
         val url = streamUrl.toHttpUrlOrNull()?.takeIf { it.isHttps && it.username.isEmpty() && it.password.isEmpty() }
             ?: return false

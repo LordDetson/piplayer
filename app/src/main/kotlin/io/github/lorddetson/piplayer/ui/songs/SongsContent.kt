@@ -64,7 +64,10 @@ import io.github.lorddetson.piplayer.covers.CoverRequest
 import io.github.lorddetson.piplayer.ui.covers.CoverActions
 import io.github.lorddetson.piplayer.ui.covers.LibraryCover
 import androidx.compose.foundation.shape.RoundedCornerShape
+import io.github.lorddetson.piplayer.settings.LibraryRowRole
 import io.github.lorddetson.piplayer.ui.library.LibraryListRow
+import io.github.lorddetson.piplayer.ui.library.LibraryRowDetail
+import io.github.lorddetson.piplayer.ui.theme.artworkShape
 import io.github.lorddetson.piplayer.ui.selection.RowSelection
 import io.github.lorddetson.piplayer.ui.selection.SelectionCheck
 import io.github.lorddetson.piplayer.ui.selection.selectableRow
@@ -396,30 +399,20 @@ internal fun PermissionCard(
 private fun SongRow(song: Song, playing: Boolean, menu: SongMenu?, row: RowSelection?, onClick: () -> Unit) {
     val artist = song.artist ?: stringResource(R.string.songs_unknown_artist)
     val playingText = stringResource(R.string.song_playing)
+    // Missing information and Skip belong to the list's status, independently of the optional metadata.
+    val reasons = if (song.reasons != null && song.reasons != 0) {
+        val labels = MissingReasons.ORDER.associateWith { stringResource(reasonLabel(it)) }
+        missingInfoLine(song.reasons, song.skipped, labels::getValue, stringResource(R.string.reason_skipped))
+    } else null
     LibraryListRow(
         title = song.title,
         titleColor = if (playing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
         titleFontWeight = if (playing) FontWeight.Bold else null,
-        details = { detailsModifier ->
-            // In Songs missing information, the song's reasons that the chips choose, and the Skip mark (docs/library.md §17.1).
-            val reasons = if (song.reasons == null || song.reasons == 0) {
-                null
-            } else {
-                val labels = MissingReasons.ORDER.associateWith { stringResource(reasonLabel(it)) }
-                missingInfoLine(song.reasons, song.skipped, labels::getValue, stringResource(R.string.reason_skipped))
-            }
-            if (reasons == null) {
-                Text("$artist · ${formatDuration(song.durationMs)}", modifier = detailsModifier, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            } else {
-                Column(detailsModifier) {
-                    Text("$artist · ${formatDuration(song.durationMs)}", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(reasons, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
-                }
-            }
-        },
-        leadingControl = { SelectionCheck(row) },
+        details = listOf(LibraryRowDetail(LibraryRowRole.ARTIST, artist), LibraryRowDetail(LibraryRowRole.DURATION, formatDuration(song.durationMs))),
+        note = reasons,
+        leadingControl = row?.takeIf { it.selecting }?.let { { SelectionCheck(it) } },
         artwork = {
-            LibraryCover(CoverRequest.Track(song.id), song.album, size = 48.dp, shape = RoundedCornerShape(6.dp))
+            LibraryCover(CoverRequest.Track(song.id), song.album, size = 48.dp, shape = artworkShape(RoundedCornerShape(6.dp)))
         },
         // While selecting the menu gives way to the selection's (docs/library.md §20.2, 3).
         actions = menu?.takeUnless { row?.selecting == true }?.let { { SongMenuButton(song, it) } },

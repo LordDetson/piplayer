@@ -6,11 +6,13 @@ import io.github.lorddetson.piplayer.settings.AppLanguage
 import io.github.lorddetson.piplayer.settings.BottomNavigationLayout
 import io.github.lorddetson.piplayer.settings.FoldersMode
 import io.github.lorddetson.piplayer.settings.ListName
+import io.github.lorddetson.piplayer.settings.LibraryRowOptions
 import io.github.lorddetson.piplayer.settings.MiniPlayerPanel
 import io.github.lorddetson.piplayer.settings.NowPlayingLayout
 import io.github.lorddetson.piplayer.settings.NowPlayingPanel
 import io.github.lorddetson.piplayer.settings.ThemeFontSelection
 import io.github.lorddetson.piplayer.settings.ThemeMode
+import io.github.lorddetson.piplayer.settings.ThemeShapes
 import io.github.lorddetson.piplayer.settings.UiCanvasLayout
 import io.github.lorddetson.piplayer.settings.UiGestureProfile
 import io.github.lorddetson.piplayer.settings.UiSurface
@@ -23,6 +25,7 @@ internal data class ConfigurationPatch(
     val tagWriting: TagWritingPatch = TagWritingPatch(),
     val sleepTimer: SleepTimerPatch = SleepTimerPatch(),
     val appearance: AppearancePatch = AppearancePatch(),
+    val playback: PlaybackOptionsPatch = PlaybackOptionsPatch(),
 )
 
 internal data class LibraryPatch(
@@ -69,6 +72,8 @@ internal data class ThemeLayoutPatch(
     val navigation: Explicit<BottomNavigationLayout>? = null,
     val canvases: Map<UiSurface, Explicit<UiCanvasLayout>> = emptyMap(),
     val gestures: Explicit<UiGestureProfile>? = null,
+    val shapes: Explicit<ThemeShapes>? = null,
+    val libraryRows: Explicit<LibraryRowOptions>? = null,
 )
 
 /** An omitted patch leaves the value alone, while an explicit null removes its stored override. */

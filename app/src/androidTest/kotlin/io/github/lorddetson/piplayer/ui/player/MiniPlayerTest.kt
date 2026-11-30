@@ -1,5 +1,7 @@
 package io.github.lorddetson.piplayer.ui.player
 
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -7,6 +9,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
@@ -22,8 +25,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.lorddetson.piplayer.R
 import io.github.lorddetson.piplayer.TestFiles
 import io.github.lorddetson.piplayer.settings.AppearanceSettings
+import io.github.lorddetson.piplayer.settings.ArtworkShapePreset
 import io.github.lorddetson.piplayer.settings.MiniPlayerElement
 import io.github.lorddetson.piplayer.settings.ThemeMode
+import io.github.lorddetson.piplayer.settings.ThemeShapes
 import io.github.lorddetson.piplayer.settings.UiBuiltInGesture
 import io.github.lorddetson.piplayer.settings.UiCanvasSettings
 import io.github.lorddetson.piplayer.settings.UiGestureAction
@@ -66,6 +71,30 @@ class MiniPlayerTest {
     }
 
     private val halo = TestSong("Halo", "Beyoncé", durationMs = 225_000)
+
+    @Test
+    fun theArtworkPresetChangesMiniPlayerClippingWithoutChangingCoverBounds() =
+        withStockPlayerTheme(context, "mini_player_panel_", "ui_canvas_") {
+            val preset = mutableStateOf(ArtworkShapePreset.SQUARE)
+            val player = compose.runOnUiThread { TestPlayer(listOf(halo)) }
+            val art = TestImages.cover()
+            compose.setContent {
+                PiPlayerTheme(shapes = ThemeShapes(artwork = preset.value)) {
+                    MiniPlayer(player, art, onOpen = {})
+                }
+            }
+            val cover = compose.onNodeWithTag(PlayerTags.COVER, useUnmergedTree = true)
+            val bounds = cover.fetchSemanticsNode().boundsInRoot
+            val square = cover.captureToImage().toPixelMap()
+            val artworkColor = square[square.width / 2, square.height / 2]
+            assertThat(square[square.width / 10, square.height / 10]).isEqualTo(artworkColor)
+
+            compose.runOnIdle { preset.value = ArtworkShapePreset.CIRCLE }
+            val circle = cover.captureToImage().toPixelMap()
+            assertThat(cover.fetchSemanticsNode().boundsInRoot).isEqualTo(bounds)
+            assertThat(circle[circle.width / 2, circle.height / 2]).isEqualTo(artworkColor)
+            assertThat(circle[circle.width / 10, circle.height / 10]).isNotEqualTo(artworkColor)
+        }
 
     private fun hasClickLabel(label: String) =
         SemanticsMatcher("click label \"$label\"") { it.config.getOrNull(SemanticsActions.OnClick)?.label == label }
