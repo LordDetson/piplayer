@@ -10,6 +10,8 @@ import io.github.lorddetson.piplayer.library.sync.LibrarySync
 import io.github.lorddetson.piplayer.library.FakeRules
 import io.github.lorddetson.piplayer.library.rules.FolderRule
 import io.github.lorddetson.piplayer.library.sync.MediaKinds
+import io.github.lorddetson.piplayer.library.values.AlbumKey
+import io.github.lorddetson.piplayer.library.values.TrackTags
 import io.github.lorddetson.piplayer.settings.HiddenFiles
 import kotlinx.coroutines.runBlocking
 import org.assertj.core.api.Assertions.assertThat
@@ -103,7 +105,9 @@ class LibrarySongSourceTest {
 
     @Test
     fun aSongCarriesItsFileIdTheIndexIdItsContentUriAndWhatListsShow() {
-        val song = songs(row(42, title = "Halo", artist = "<unknown>", album = "I Am... Sasha Fierce", durationMs = 0)).single()
+        val album = "I Am... Sasha Fierce"
+        val path = "Music/"
+        val song = songs(row(42, title = "Halo", artist = "<unknown>", album = album, path = path, durationMs = 0)).single()
 
         assertThat(song).isEqualTo(
             Song(
@@ -111,11 +115,12 @@ class LibrarySongSourceTest {
                 uri = "content://media/external/audio/media/42",
                 title = "Halo",
                 artist = null,
-                album = "I Am... Sasha Fierce",
+                album = album,
                 durationMs = null,
                 mediaStoreId = 42,
                 // The Songs list by title shows the title's letter in the scroll thumb (docs/library.md §11.2).
                 section = "H",
+                albumKey = AlbumKey.of(TrackTags(album = album), FakeMediaIndex.PRIMARY, path),
             ),
         )
     }
