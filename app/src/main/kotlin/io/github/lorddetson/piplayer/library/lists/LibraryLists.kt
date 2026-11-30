@@ -7,6 +7,8 @@ import androidx.room3.withReadTransaction
 import io.github.lorddetson.piplayer.library.db.AlbumGroupRow
 import io.github.lorddetson.piplayer.library.db.ArtistGroupRow
 import io.github.lorddetson.piplayer.library.db.FolderKey
+import io.github.lorddetson.piplayer.library.db.INDEXED_GAIN_COLUMNS
+import io.github.lorddetson.piplayer.library.db.INDEXED_GAIN_JOIN
 import io.github.lorddetson.piplayer.library.db.LibraryDatabase
 import io.github.lorddetson.piplayer.library.db.ListSongRow
 import io.github.lorddetson.piplayer.library.db.TrackEntity
@@ -227,6 +229,8 @@ class LibraryLists(
             section = section,
             reasons = row.reasons,
             skipped = row.skipped,
+            albumKey = row.albumKey,
+            indexedGain = row.indexedGain,
         )
 
     /** A song read by its ID, in no list's order, so without a section. */
@@ -409,9 +413,8 @@ class LibraryLists(
      * a queue and the added entries of a restored one. A file that is gone is left out.
      */
     fun songsById(ids: Collection<Long>): Map<Long, Song> = ids.distinct().chunked(ID_CHUNK).flatMap { chunk ->
-        val sql = "SELECT f.id AS fileId, f.media_store_id AS mediaStoreId, d.title, d.artist, d.album, " +
-            "d.duration_ms AS durationMs, d.disc_number AS discNumber, f.relative_path AS relativePath " +
-            "FROM track_display d JOIN audio_file f ON f.id = d.file_id WHERE f.id IN (" + chunk.joinToString(",") { "?" } + ")"
+        val sql = "SELECT $SONG_COLUMNS FROM track_display d JOIN audio_file f ON f.id = d.file_id" +
+            "$INDEXED_GAIN_JOIN WHERE f.id IN (" + chunk.joinToString(",") { "?" } + ")"
         run(RoomRawQuery(sql) { statement -> chunk.forEachIndexed { i, id -> statement.bindLong(i + 1, id) } })
     }.associate { it.fileId to songOf(it) }
 
@@ -507,7 +510,7 @@ class LibraryLists(
                 sql.add(" CROSS JOIN track_display d ON d.file_id = r.rid WHERE 1$search", *terms)
             } else {
                 sql.add("SELECT $SONG_COLUMNS, NULL AS sectionKey, NULL AS sectionNumber FROM ($inner) r", *visibleArgs)
-                sql.add(" CROSS JOIN track_display d ON d.file_id = r.rid CROSS JOIN audio_file f ON f.id = r.rid WHERE 1$search", *terms)
+                sql.add(" CROSS JOIN track_display d ON d.file_id = r.rid CROSS JOIN audio_file f ON f.id = r.rid$INDEXED_GAIN_JOIN WHERE 1$search", *terms)
                 sql.add(" ORDER BY " + ranked.outer.joinToString(", ") { if (query.reversed) reverse(it) else it })
                 limit?.let { sql.add(" LIMIT $it") }
             }
@@ -539,14 +542,15 @@ class LibraryLists(
             )
             else -> sql.add("SELECT $SONG_COLUMNS, ${SECTIONS.getValue(query.sort)}, d.missing_info_reasons & $chosen AS reasons, $SKIPPED")
         }
+        val gainJoin = if (counting) "" else INDEXED_GAIN_JOIN
         if (missing) {
             sql.add(
-                " FROM track_display d INDEXED BY index_track_display_missing_info_reasons CROSS JOIN audio_file f ON f.id = d.file_id " +
-                    "WHERE d.missing_info_reasons IN (${sets.joinToString(",")}) AND d.missing_info_decision != ${MissingInfoDecision.KEEP_AS_IS}",
+                " FROM track_display d INDEXED BY index_track_display_missing_info_reasons CROSS JOIN audio_file f ON f.id = d.file_id" +
+                    "$gainJoin WHERE d.missing_info_reasons IN (${sets.joinToString(",")}) AND d.missing_info_decision != ${MissingInfoDecision.KEEP_AS_IS}",
             )
             if (checkCovers) sql.add(" AND ((d.missing_info_reasons & ${chosen and MissingReasons.COVER.inv()}) != 0 OR NOT $own)", *coverArgs)
         } else {
-            sql.add(" FROM ${mirrored("favorite")} WHERE m.favorite = 1")
+            sql.add(" FROM ${mirrored("favorite")}$gainJoin WHERE m.favorite = 1")
         }
         sql.add(" AND ${visible("f", "d")}", *visibleArgs)
         sql.add(search, *terms)
@@ -636,9 +640,8 @@ class LibraryLists(
         }
 
         fun songs(sort: SongSort, order: String, limit: Int?): RoomRawQuery = raw(
-            "SELECT f.id AS fileId, f.media_store_id AS mediaStoreId, d.title, d.artist, d.album, d.duration_ms AS durationMs, " +
-                "d.disc_number AS discNumber, f.relative_path AS relativePath, ${SECTIONS.getValue(sort)} " +
-                "FROM track_display d JOIN audio_file f ON f.id = d.file_id WHERE ${conditions()} " +
+            "SELECT $SONG_COLUMNS, ${SECTIONS.getValue(sort)} " +
+                "FROM track_display d JOIN audio_file f ON f.id = d.file_id$INDEXED_GAIN_JOIN WHERE ${conditions()} " +
                 "ORDER BY $order" + (limit?.let { " LIMIT $it" } ?: ""),
         )
 
@@ -670,7 +673,8 @@ class LibraryLists(
 
         /** What a list selects of a song, from `track_display d` and `audio_file f`. */
         private const val SONG_COLUMNS = "f.id AS fileId, f.media_store_id AS mediaStoreId, d.title, d.artist, d.album, " +
-            "d.duration_ms AS durationMs, d.disc_number AS discNumber, f.relative_path AS relativePath"
+            "d.duration_ms AS durationMs, d.disc_number AS discNumber, f.relative_path AS relativePath, d.album_key AS albumKey, " +
+            INDEXED_GAIN_COLUMNS
 
         /**
          * The mirrored songs by the index of `track_mirror` on [column], with their display rows and files, in that order
@@ -682,7 +686,7 @@ class LibraryLists(
 
         /** A list of no songs, for Songs missing information with no reason chosen. */
         private const val EMPTY_LIST = "SELECT $SONG_COLUMNS, NULL AS sectionKey, NULL AS sectionNumber " +
-            "FROM track_display d CROSS JOIN audio_file f ON f.id = d.file_id WHERE 0"
+            "FROM track_display d CROSS JOIN audio_file f ON f.id = d.file_id$INDEXED_GAIN_JOIN WHERE 0"
 
         /** [term] of an order the other way round. */
         private fun reverse(term: String) = if (term.endsWith(" DESC")) term.removeSuffix(" DESC") else "$term DESC"

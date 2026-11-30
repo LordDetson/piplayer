@@ -5,6 +5,7 @@ import android.os.Bundle
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
@@ -46,6 +47,10 @@ class PlaybackOptionsServiceTest {
                 it.remove(SPEED)
                 it.remove(PITCH)
                 it.remove(SKIP_SILENCE)
+                it.remove(REPLAY_GAIN_MODE)
+                it.remove(REPLAY_GAIN_PREAMP)
+                it.remove(REPLAY_GAIN_PROTECTION)
+                it.remove(TRANSPORT_FADES)
             })
         }
     }
@@ -60,6 +65,10 @@ class PlaybackOptionsServiceTest {
                     original[SPEED]?.let { prefs[SPEED] = it } ?: prefs.remove(SPEED)
                     original[PITCH]?.let { prefs[PITCH] = it } ?: prefs.remove(PITCH)
                     original[SKIP_SILENCE]?.let { prefs[SKIP_SILENCE] = it } ?: prefs.remove(SKIP_SILENCE)
+                    original[REPLAY_GAIN_MODE]?.let { prefs[REPLAY_GAIN_MODE] = it } ?: prefs.remove(REPLAY_GAIN_MODE)
+                    original[REPLAY_GAIN_PREAMP]?.let { prefs[REPLAY_GAIN_PREAMP] = it } ?: prefs.remove(REPLAY_GAIN_PREAMP)
+                    original[REPLAY_GAIN_PROTECTION]?.let { prefs[REPLAY_GAIN_PROTECTION] = it } ?: prefs.remove(REPLAY_GAIN_PROTECTION)
+                    original[TRANSPORT_FADES]?.let { prefs[TRANSPORT_FADES] = it } ?: prefs.remove(TRANSPORT_FADES)
                 }
             }
         }
@@ -150,6 +159,34 @@ class PlaybackOptionsServiceTest {
     private fun MediaController.changeOptions(args: Bundle): Int =
         onMain { sendCustomCommand(COMMAND, args) }.get(10, TimeUnit.SECONDS).resultCode
 
+    @Test
+    fun audioEffectsAreValidatedPersistedAndResetThroughThePrivateCommand() {
+        val player = connectController().also { controller = it }
+        onMain { player.setMediaItem(fileItem(LONG_FIXTURE)) }
+        val invalid = Bundle().apply { putInt("replayGainPreampDb", 13); putBoolean("transportFades", true) }
+        assertThat(player.changeOptions(invalid)).isEqualTo(SessionError.ERROR_BAD_VALUE)
+        assertThat(runBlocking { settings.data.first()[TRANSPORT_FADES] }).isNull()
+        val changes = Bundle().apply {
+            putString("replayGainMode", "automatic")
+            putInt("replayGainPreampDb", -5)
+            putBoolean("replayGainPreventClipping", false)
+            putBoolean("transportFades", true)
+        }
+        assertThat(player.changeOptions(changes)).isEqualTo(SessionResult.RESULT_SUCCESS)
+        val saved = runBlocking { settings.data.first() }
+        assertThat(saved[REPLAY_GAIN_MODE]).isEqualTo("automatic")
+        assertThat(saved[REPLAY_GAIN_PREAMP]).isEqualTo(-5)
+        assertThat(saved[REPLAY_GAIN_PROTECTION]).isFalse()
+        assertThat(saved[TRANSPORT_FADES]).isTrue()
+
+        assertThat(player.changeOptions(PlaybackOptionChange.RESET.args())).isEqualTo(SessionResult.RESULT_SUCCESS)
+        val reset = runBlocking { settings.data.first() }
+        assertThat(reset[REPLAY_GAIN_MODE]).isEqualTo("off")
+        assertThat(reset[REPLAY_GAIN_PREAMP]).isEqualTo(0)
+        assertThat(reset[REPLAY_GAIN_PROTECTION]).isTrue()
+        assertThat(reset[TRANSPORT_FADES]).isFalse()
+    }
+
     private fun stopService() {
         context.stopService(Intent(context, PlaybackService::class.java))
         eventually("the playback service is not running") { !PlaybackService.isRunningForTests }
@@ -162,5 +199,9 @@ class PlaybackOptionsServiceTest {
         val SPEED = intPreferencesKey("playback_speed_percent")
         val PITCH = intPreferencesKey("playback_pitch_semitones")
         val SKIP_SILENCE = booleanPreferencesKey("playback_skip_silence")
+        val REPLAY_GAIN_MODE = stringPreferencesKey("playback_replay_gain_mode")
+        val REPLAY_GAIN_PREAMP = intPreferencesKey("playback_replay_gain_preamp_db")
+        val REPLAY_GAIN_PROTECTION = booleanPreferencesKey("playback_replay_gain_prevent_clipping")
+        val TRANSPORT_FADES = booleanPreferencesKey("playback_transport_fades")
     }
 }

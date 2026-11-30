@@ -380,7 +380,12 @@ object SongList {
     }
 
     private fun List<Song>.withValues(rows: Map<Long, SongRow>): List<Song> = map { song ->
-        rows[song.id]?.let { song.copy(title = it.title, artist = it.artist, album = it.album, durationMs = it.durationMs) } ?: song
+        rows[song.id]?.let {
+            song.copy(
+                title = it.title, artist = it.artist, album = it.album, durationMs = it.durationMs,
+                albumKey = it.albumKey, indexedGain = it.indexedGain,
+            )
+        } ?: song
     }
 
     /** How many lists are kept at most, besides those held: the recent screens and the one the service plays. */

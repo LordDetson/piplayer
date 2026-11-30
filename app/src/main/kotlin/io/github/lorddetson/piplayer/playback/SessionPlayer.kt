@@ -19,9 +19,10 @@ import androidx.media3.exoplayer.ExoPlayer
  * none without one; only a file opened from another app, which no resolver knows, keeps the stream's picture.
  */
 @OptIn(UnstableApi::class)
-class SessionPlayer(private val player: ExoPlayer) : ForwardingPlayer(player) {
+class SessionPlayer(private val player: ExoPlayer, fadeOutput: TransportFadeOutput? = null) : ForwardingPlayer(player) {
 
     private val filtered = HashMap<Player.Listener, Player.Listener>()
+    private val fades = fadeOutput?.let { TransportFadeController(player, it) }
 
     /**
      * What the queue's edits know (docs/playback.md §9): the up-next run and the journal. Every change of the list goes
@@ -60,6 +61,63 @@ class SessionPlayer(private val player: ExoPlayer) : ForwardingPlayer(player) {
         player.setShuffleOrder(StartFirstShuffleOrder())
     }
 
+    internal fun setTransportFadesEnabled(enabled: Boolean) {
+        fades?.setEnabled(enabled)
+    }
+
+    internal val hasPendingTransportPause: Boolean
+        get() = fades?.hasPendingPause == true
+
+    override fun play() = if (fades == null) player.play() else fades.play()
+
+    override fun pause() = if (fades == null) player.pause() else fades.pause()
+
+    override fun setPlayWhenReady(playWhenReady: Boolean) = if (playWhenReady) play() else pause()
+
+    internal fun pauseImmediately() = if (fades == null) player.pause() else fades.pauseImmediately()
+
+    override fun stop() {
+        fades?.resetForEdit()
+        super.stop()
+    }
+
+    override fun release() {
+        fades?.release()
+        super.release()
+    }
+
+    override fun seekToDefaultPosition() = seek(Player.COMMAND_SEEK_TO_DEFAULT_POSITION, player::seekToDefaultPosition)
+
+    override fun seekToDefaultPosition(mediaItemIndex: Int) =
+        seek(Player.COMMAND_SEEK_TO_MEDIA_ITEM) { player.seekToDefaultPosition(mediaItemIndex) }
+
+    override fun seekTo(positionMs: Long) =
+        seek(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM) { player.seekTo(positionMs) }
+
+    override fun seekTo(mediaItemIndex: Int, positionMs: Long) =
+        seek(Player.COMMAND_SEEK_TO_MEDIA_ITEM) { player.seekTo(mediaItemIndex, positionMs) }
+
+    override fun seekBack() = seek(Player.COMMAND_SEEK_BACK, player::seekBack)
+
+    override fun seekForward() = seek(Player.COMMAND_SEEK_FORWARD, player::seekForward)
+
+    override fun seekToPrevious() = seek(Player.COMMAND_SEEK_TO_PREVIOUS, player::seekToPrevious)
+
+    override fun seekToPreviousMediaItem() = seek(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM, player::seekToPreviousMediaItem)
+
+    override fun seekToNext() = seek(Player.COMMAND_SEEK_TO_NEXT, player::seekToNext)
+
+    override fun seekToNextMediaItem() = seek(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM, player::seekToNextMediaItem)
+
+    private fun seek(command: Int, action: () -> Unit) {
+        if (fades == null) action() else fades.seek(command, action)
+    }
+
+    internal fun seekForQueueEdit(mediaItemIndex: Int, positionMs: Long? = null) {
+        fades?.resetForEdit()
+        if (positionMs == null) player.seekToDefaultPosition(mediaItemIndex) else player.seekTo(mediaItemIndex, positionMs)
+    }
+
     /**
      * Sets the order before turning shuffle on, while it is still off: the song after the current one stays the same
      * until shuffle is on, and the player rebuilds what it has prepared ahead only once.
@@ -89,6 +147,7 @@ class SessionPlayer(private val player: ExoPlayer) : ForwardingPlayer(player) {
     private var awaitedIds: List<String>? = null
 
     private fun beforeNewQueue(items: List<MediaItem>) {
+        fades?.resetForEdit()
         val awaited = awaitedIds ?: return
         awaitedIds = null
         if (items.map { it.mediaId } != awaited && player.mediaItemCount == 0) player.setShuffleOrder(StartFirstShuffleOrder())
@@ -190,20 +249,28 @@ class SessionPlayer(private val player: ExoPlayer) : ForwardingPlayer(player) {
         val to = toIndex.coerceAtMost(player.mediaItemCount)
         val same = to - fromIndex == mediaItems.size &&
             mediaItems.indices.all { player.getMediaItemAt(fromIndex + it).mediaId == mediaItems[it].mediaId }
+        if (!same && player.currentMediaItemIndex in fromIndex until to) fades?.resetForEdit()
         if (edits == null || same || fromIndex !in 0..to) return super.replaceMediaItems(fromIndex, toIndex, mediaItems)
         if (mediaItems.isNotEmpty()) addMediaItems(to, mediaItems)
         if (to > fromIndex) removeMediaItems(fromIndex, to)
     }
 
     override fun removeMediaItem(index: Int) {
+        if (index == player.currentMediaItemIndex) fades?.resetForEdit()
         if (index in 0 until player.mediaItemCount) edits?.removing(index, index + 1)
         super.removeMediaItem(index)
     }
 
     override fun removeMediaItems(fromIndex: Int, toIndex: Int) {
         val to = toIndex.coerceAtMost(player.mediaItemCount)
+        if (player.currentMediaItemIndex in fromIndex until to) fades?.resetForEdit()
         if (fromIndex in 0 until to) edits?.removing(fromIndex, to)
         super.removeMediaItems(fromIndex, toIndex)
+    }
+
+    override fun clearMediaItems() {
+        fades?.resetForEdit()
+        super.clearMediaItems()
     }
 
     override fun moveMediaItem(currentIndex: Int, newIndex: Int) {
@@ -290,6 +357,8 @@ class SessionPlayer(private val player: ExoPlayer) : ForwardingPlayer(player) {
         }
     }
 }
+
+internal fun Player.pauseForEdit() = if (this is SessionPlayer) pauseImmediately() else pause()
 
 /** How many items' replacement pictures the session player keeps. */
 private const val KEPT_ARTWORKS = 4

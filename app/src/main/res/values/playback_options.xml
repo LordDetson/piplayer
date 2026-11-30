@@ -5,4 +5,13 @@
     <string name="playback_options_pitch">Pitch (semitones)</string>
     <string name="playback_options_skip_silence">Skip silence</string>
     <string name="playback_options_reset">Reset playback options</string>
+    <string name="playback_options_gain">ReplayGain</string>
+    <string name="playback_options_gain_off">Off</string>
+    <string name="playback_options_gain_track">Track</string>
+    <string name="playback_options_gain_album">Album</string>
+    <string name="playback_options_gain_auto">Automatic</string>
+    <string name="playback_options_gain_preamp">Preamp</string>
+    <string name="playback_options_gain_protection">Prevent clipping</string>
+    <string name="playback_options_gain_decibels">%1$s dB</string>
+    <string name="playback_options_transport_fades">Fade on play, pause and seek</string>
 </resources>

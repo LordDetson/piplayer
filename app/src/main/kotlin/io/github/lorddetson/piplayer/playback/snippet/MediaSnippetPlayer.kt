@@ -1,11 +1,13 @@
 package io.github.lorddetson.piplayer.playback.snippet
 
+import android.content.ContentResolver
 import android.content.Context
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.provider.MediaStore
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -14,9 +16,28 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ClippingMediaSource
 import androidx.media3.session.MediaController
+import androidx.sqlite.SQLiteException
+import io.github.lorddetson.piplayer.library.Library
+import io.github.lorddetson.piplayer.library.db.IndexedReplayGainRow
+import io.github.lorddetson.piplayer.library.values.IndexedReplayGain
 import io.github.lorddetson.piplayer.playback.PlaybackPlayer
+import io.github.lorddetson.piplayer.playback.PlaybackService
 import io.github.lorddetson.piplayer.playback.PlaybackSessionCallback
+import io.github.lorddetson.piplayer.playback.ReplayGainItem
+import io.github.lorddetson.piplayer.playback.ReplayGainPlayback
+import io.github.lorddetson.piplayer.playback.ReplayGainSnippetQueue
+import io.github.lorddetson.piplayer.playback.replayGainSnippetQueue
+import io.github.lorddetson.piplayer.settings.PlaybackOptionsStore
+import io.github.lorddetson.piplayer.settings.ReplayGainMode
+import io.github.lorddetson.piplayer.settings.ReplayGainOptions
+import java.io.IOException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 
 /** The snippet player on Media3 and the platform's audio focus (TI §6). */
 internal class MediaSnippetPlayer(context: Context, main: Player) : SnippetPlayer {
@@ -24,7 +45,9 @@ internal class MediaSnippetPlayer(context: Context, main: Player) : SnippetPlaye
     private val controller = SnippetController(
         PlayerMainPlayback(main, (main as? MediaController)?.let(::SessionMainHold)),
         AudioManagerSnippetFocus(context),
-        ExoSnippetOutput(context.applicationContext),
+        ExoSnippetOutput(context.applicationContext, queue = {
+            PlaybackService.replayGainSnippetQueue() ?: main.replayGainSnippetQueue()
+        }),
     )
 
     override val state: StateFlow<SnippetState> get() = controller.state
@@ -145,23 +168,84 @@ internal class AudioManagerSnippetFocus(context: Context) : SnippetFocus {
  * start fails.
  */
 @OptIn(UnstableApi::class)
-internal class ExoSnippetOutput(private val context: Context) : SnippetOutput<Uri> {
+internal class ExoSnippetOutput(
+    private val context: Context,
+    private val queue: () -> ReplayGainSnippetQueue? = { null },
+    private val buildPlayer: (ReplayGainPlayback) -> ExoPlayer = {
+        PlaybackPlayer.builder(context, handleAudioFocus = false, replayGain = it).build()
+    },
+) : SnippetOutput<Uri> {
 
     private val handler = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(Dispatchers.Main.immediate)
+    private var preparation: Job? = null
     private var player: ExoPlayer? = null
     private var window: SnippetWindow? = null
+    private var volume = 1f
 
     /** The clipped item's position counts from the window's start. */
     override val positionMs: Long get() = player?.let { it.currentPosition + (window?.startMs ?: 0) } ?: 0
 
     override fun start(source: Uri, window: SnippetWindow, events: SnippetOutput.Events) {
         stop()
-        val player = PlaybackPlayer.builder(context, handleAudioFocus = false).build()
+        val queue = queue()
+        preparation = scope.launch {
+            val options = try {
+                PlaybackOptionsStore(context).current().replayGain
+            } catch (_: IOException) {
+                ReplayGainOptions()
+            }
+            val track = if (options.mode == ReplayGainMode.OFF) null else withContext(Dispatchers.IO) {
+                snippetTrack(source, queue)
+            }
+            startPlayer(source, window, events, ReplayGainPlayback().apply {
+                this.options = options
+                snippetUsesAlbum = track?.usesAlbum == true
+            }, track?.indexedGain)
+        }
+    }
+
+    private fun snippetTrack(source: Uri, queue: ReplayGainSnippetQueue?): ReplayGainSnippetQueue.Track? {
+        val exact = queue?.track(source)
+        if (exact?.indexedGain != null) return exact
+        val indexed = indexedReplayGain(source)
+        // Review can use the file's volume URI while library queue items use the merged external URI.
+        val queued = exact ?: indexed?.let { queue?.track(source, it.fileId) }
+        return queued?.copy(indexedGain = queued.indexedGain ?: indexed?.indexedGain)
+            ?: indexed?.indexedGain?.let { ReplayGainSnippetQueue.Track(false, it) }
+    }
+
+    private fun indexedReplayGain(source: Uri): IndexedReplayGainRow? {
+        if (source.scheme != ContentResolver.SCHEME_CONTENT || source.authority != MediaStore.AUTHORITY) return null
+        val path = source.pathSegments
+        if (path.size != 4 || path[1] != "audio" || path[2] != "media" || !Library.mayRead(context)) return null
+        val id = path[3].toLongOrNull() ?: return null
+        return try {
+            Library.read(context) { database ->
+                runBlocking { database.library().indexedReplayGain(path[0], id).singleOrNull() }
+            }
+        } catch (_: SQLiteException) {
+            null
+        } catch (_: IllegalStateException) {
+            null
+        }
+    }
+
+    private fun startPlayer(
+        source: Uri,
+        window: SnippetWindow,
+        events: SnippetOutput.Events,
+        replayGain: ReplayGainPlayback,
+        indexedGain: IndexedReplayGain?,
+    ) {
+        val player = buildPlayer(replayGain)
         this.player = player
         this.window = window
+        player.volume = volume
         player.addListener(SnippetPlayerListener(events) { handler.post(it) })
         // Clipped here: the service's progressive sources do not apply an item's clipping configuration themselves.
-        val file = PlaybackPlayer.mediaSources(context).createMediaSource(MediaItem.fromUri(source))
+        val item = MediaItem.Builder().setUri(source).setTag(indexedGain?.let { ReplayGainItem(null, it) }).build()
+        val file = PlaybackPlayer.mediaSources(context).createMediaSource(item)
         val clipped = ClippingMediaSource.Builder(file)
             .setStartPositionMs(window.startMs)
             .setEndPositionMs(window.endMs)
@@ -172,13 +256,17 @@ internal class ExoSnippetOutput(private val context: Context) : SnippetOutput<Ur
     }
 
     override fun setVolume(volume: Float) {
+        this.volume = volume
         player?.volume = volume
     }
 
     override fun stop() {
+        preparation?.cancel()
+        preparation = null
         player?.release()
         player = null
         window = null
+        volume = 1f
     }
 }
 

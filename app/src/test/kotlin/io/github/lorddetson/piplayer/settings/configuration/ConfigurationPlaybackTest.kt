@@ -97,6 +97,9 @@ class ConfigurationPlaybackTest {
         return (result as ConfigurationPreviewResult.Ready).preview
     }
 
-    private suspend fun encodePlayback() = parseObject(store.export().decodeToString()).getValue("playback").jsonObject
+    private suspend fun encodePlayback() = JsonObject(
+        parseObject(store.export().decodeToString()).getValue("playback").jsonObject
+            .filterKeys { it in listOf("speedPercent", "pitchSemitones", "skipSilence") },
+    )
     private fun parseObject(json: String): JsonObject = Json.parseToJsonElement(json).jsonObject
 }

@@ -31,6 +31,7 @@ internal class ServicePlaybackOptions(
     private val player: ExoPlayer,
     private val store: PlaybackOptionsStore,
     private val scope: CoroutineScope,
+    private val applyAudioEffects: (PlaybackOptions) -> Unit = {},
 ) : Player.Listener {
     private val updates = Mutex()
     private var saved = PlaybackOptions.DEFAULT
@@ -40,6 +41,7 @@ internal class ServicePlaybackOptions(
         // Connections and restored queues must see the saved parameters on their first observation.
         saved = runBlocking(Dispatchers.IO) { current() } ?: PlaybackOptions.DEFAULT
         apply(saved)
+        applyAudioEffects(saved)
         player.addListener(this)
         scope.launch {
             store.changes.catch { error ->
@@ -84,7 +86,17 @@ internal class ServicePlaybackOptions(
         val pitch = request.pitchSemitones
         val skip = request.skipSilence ?: if (request.toggleSkipSilence) !player.skipSilenceEnabled else null
         val committed = store.update { before ->
-            before.copy(speed ?: before.speedPercent, pitch ?: before.pitchSemitones, skip ?: before.skipSilence)
+            before.copy(
+                speedPercent = speed ?: before.speedPercent,
+                pitchSemitones = pitch ?: before.pitchSemitones,
+                skipSilence = skip ?: before.skipSilence,
+                replayGain = before.replayGain.copy(
+                    mode = request.replayGainMode ?: before.replayGain.mode,
+                    preampDb = request.replayGainPreampDb ?: before.replayGain.preampDb,
+                    preventClipping = request.replayGainPreventClipping ?: before.replayGain.preventClipping,
+                ),
+                transportFades = request.transportFades ?: before.transportFades,
+            )
         } ?: return SessionError.ERROR_IO
         // A user selection reclaims that field even if the stored value is already the chosen value.
         accept(committed, speed != null, pitch != null, skip != null)
@@ -103,6 +115,10 @@ internal class ServicePlaybackOptions(
     private fun accept(options: PlaybackOptions, speed: Boolean = false, pitch: Boolean = false, skip: Boolean = false) {
         val previous = saved
         saved = options
+        if (options.replayGain != previous.replayGain || options.transportFades != previous.transportFades) {
+            // The render path distinguishes local and radio streams even when both have pending audio.
+            applyAudioEffects(options)
+        }
         if (radio || RadioPlayback.isStation(player.currentMediaItem?.mediaId)) return
         apply(
             options,

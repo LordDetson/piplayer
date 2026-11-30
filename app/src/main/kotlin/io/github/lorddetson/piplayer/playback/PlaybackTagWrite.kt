@@ -7,7 +7,7 @@ internal suspend fun writeTagsWithPlaybackPaused(player: Player, mediaId: String
     val index = player.currentMediaItemIndex
     val position = player.currentPosition
     val resume = player.playWhenReady
-    player.pause()
+    player.pauseForEdit()
     player.stop()
     try {
         write()

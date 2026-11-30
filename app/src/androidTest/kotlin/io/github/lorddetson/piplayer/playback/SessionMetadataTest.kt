@@ -376,6 +376,25 @@ class SessionMetadataTest {
         assertThat(reads.flatten()).containsExactlyInAnyOrder(1L, 2L)
     }
 
+    @Test
+    fun thePrecedingItemCanLoseItsAlbumWhileTheLastItemPlays() {
+        val album = ReplayGainItem("canonical album")
+        playFirst(
+            item(1, LONG_FIXTURE, "One").buildUpon().setTag(album).build(),
+            item(2, LONG_FIXTURE, "Two").buildUpon().setTag(album).build(),
+        )
+        val refresher = refresher { id -> song(id, if (id == 1L) "One" else "Two").copy(albumKey = album.albumKey.takeIf { id == 2L }) }
+
+        onMain {
+            session.seekTo(1, 0)
+            val source = checkNotNull(session.currentMediaItem?.localConfiguration).uri
+            assertThat(session.replayGainSnippetQueue()?.track(source)?.usesAlbum).isTrue()
+            refresher.refresh()
+            assertThat(session.getMediaItemAt(0).localConfiguration?.tag).isNull()
+            assertThat(session.replayGainSnippetQueue()?.track(source)?.usesAlbum).isFalse()
+        }
+    }
+
     /**
      * After a change of decided values (TI §7.1, M3 step 21): the playing item and the queued items of the files it
      * touched, an added entry of them too, come up to date; the next item of another file stays as it is, even though

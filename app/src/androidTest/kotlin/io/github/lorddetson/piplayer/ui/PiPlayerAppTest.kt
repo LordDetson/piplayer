@@ -18,6 +18,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
@@ -74,6 +75,7 @@ import io.github.lorddetson.piplayer.playback.QueueIds
 import io.github.lorddetson.piplayer.settings.AppearanceSettings
 import io.github.lorddetson.piplayer.settings.PlaybackOptions
 import io.github.lorddetson.piplayer.settings.PlaybackOptionsStore
+import io.github.lorddetson.piplayer.settings.ReplayGainMode
 import io.github.lorddetson.piplayer.settings.SettingsFiles
 import io.github.lorddetson.piplayer.settings.ThemeMode
 import io.github.lorddetson.piplayer.settings.UiBuiltInGesture
@@ -327,6 +329,31 @@ class PiPlayerAppTest {
             val speed = compose.onNodeWithTag("playback-options-speed")
             assertThat(speed.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current).isEqualTo(133f)
         }
+    }
+
+    @Test
+    fun playbackOptionsExposeReplayGainAndTransportFades() = withPlaybackOptionsFixture {
+        playAndPause("Alpha")
+        openNowPlaying()
+        openPlaybackOptions()
+
+        val mode = compose.onNodeWithTag("playback-options-gain-mode")
+        mode.performScrollTo().performClick()
+        compose.onNodeWithTag("playback-options-gain-album").performClick()
+        compose.waitUntil(timeoutMillis = 5_000) { playbackOptions().replayGain.mode == ReplayGainMode.ALBUM }
+        compose.onNodeWithTag("playback-options-gain-preamp", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        val clipping = compose.onNodeWithTag("playback-options-gain-protection")
+        clipping.performScrollTo().assertIsOn().performClick()
+        compose.waitUntil(timeoutMillis = 5_000) {
+            clipping.fetchSemanticsNode().config[SemanticsProperties.ToggleableState] == ToggleableState.Off
+        }
+        val fades = compose.onNodeWithTag("playback-options-transport-fades")
+        fades.performScrollTo().assertIsOff().performClick()
+        compose.waitUntil(timeoutMillis = 5_000) {
+            fades.fetchSemanticsNode().config[SemanticsProperties.ToggleableState] == ToggleableState.On
+        }
+        compose.onNodeWithTag("playback-options-reset").performScrollTo().performClick()
+        compose.waitUntil(timeoutMillis = 5_000) { playbackOptions() == PlaybackOptions.DEFAULT }
     }
 
     private fun openPlaybackOptions() {

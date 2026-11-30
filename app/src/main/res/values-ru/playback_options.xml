@@ -5,4 +5,13 @@
     <string name="playback_options_pitch">Высота тона (в полутонах)</string>
     <string name="playback_options_skip_silence">Пропускать тишину</string>
     <string name="playback_options_reset">Сбросить параметры воспроизведения</string>
+    <string name="playback_options_gain">ReplayGain</string>
+    <string name="playback_options_gain_off">Выкл.</string>
+    <string name="playback_options_gain_track">Трек</string>
+    <string name="playback_options_gain_album">Альбом</string>
+    <string name="playback_options_gain_auto">Авто</string>
+    <string name="playback_options_gain_preamp">Предусиление</string>
+    <string name="playback_options_gain_protection">Защита от клиппинга</string>
+    <string name="playback_options_gain_decibels">%1$s дБ</string>
+    <string name="playback_options_transport_fades">Плавный звук при запуске, паузе и перемотке</string>
 </resources>

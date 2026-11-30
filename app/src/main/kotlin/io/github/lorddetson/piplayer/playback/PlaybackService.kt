@@ -20,6 +20,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.IntentCompat
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.session.CommandButton
@@ -81,10 +82,25 @@ class PlaybackService : MediaLibraryService() {
                 .build()
                 .apply { setSmallIcon(R.drawable.ic_notification) },
         )
-        val player = PlaybackPlayer.builder(this).build()
-        val playbackOptions = ServicePlaybackOptions(player, PlaybackOptionsStore(this), mainScope)
+        val replayGain = ReplayGainPlayback()
+        val fadeOutput = TransportFadeOutput()
+        val player = PlaybackPlayer.builder(this, replayGain = replayGain, transportFadeOutput = fadeOutput).build()
+        replayGainPlayer = player
+        val sessionPlayer = SessionPlayer(player, fadeOutput)
+        val playbackOptions = ServicePlaybackOptions(player, PlaybackOptionsStore(this), mainScope) { options ->
+            replayGain.options = options.replayGain
+            sessionPlayer.setTransportFadesEnabled(options.transportFades)
+        }
         playbackOptions.start()
         player.addListener(object : Player.Listener {
+            override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                replayGain.queueTimeline = timeline
+            }
+
+            override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+                replayGain.shuffleEnabled = shuffleModeEnabled
+            }
+
             override fun onEvents(player: Player, events: Player.Events) {
                 if (player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_ENDED) {
                     playbackTagWriteGate.reservePlayback(null, null)
@@ -131,7 +147,6 @@ class PlaybackService : MediaLibraryService() {
         player.addListener(passGateListener)
         player.addAnalyticsListener(passGateListener)
         playbackLooperForTests = player.playbackLooper
-        val sessionPlayer = SessionPlayer(player)
         // The playing library song's cover URI for controllers in other apps (docs/library.md §13.8.6).
         sessionPlayer.artworkUriOf = { mediaId, picture -> ProviderArtwork.ofQueueItem(this, mediaId, picture) }
         callback.attach(sessionPlayer)
@@ -157,6 +172,7 @@ class PlaybackService : MediaLibraryService() {
         sessionCovers = SessionCovers(sessionPlayer, { SessionCovers.pictureOf(this, it) }, Covers.changes(this), mainScope)
             .also { it.start() }
         removeTaskForTests = { onTaskRemoved(null) }
+        pendingTransportPauseForTests = { sessionPlayer.hasPendingTransportPause }
         isRunningForTests = true
     }
 
@@ -225,8 +241,9 @@ class PlaybackService : MediaLibraryService() {
      */
     @OptIn(UnstableApi::class)
     override fun onTaskRemoved(rootIntent: Intent?) {
-        saver?.saveNow()
         val player = session?.player
+        if (player is SessionPlayer && player.hasPendingTransportPause) player.pauseImmediately()
+        saver?.saveNow()
         val playing = player != null && player.playWhenReady &&
             (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING)
         if (!playing && controls?.taskRemoved() != true) stopAfterSwipe()
@@ -238,13 +255,16 @@ class PlaybackService : MediaLibraryService() {
     @OptIn(UnstableApi::class)
     private fun stopAfterSwipe() {
         swipeStopsForTests++
+        session?.player?.pauseForEdit()
         pauseAllPlayersAndStopSelf()
     }
 
     override fun onDestroy() {
+        replayGainPlayer = null
         Library.passGate.setPlaying(false)
         playbackLooperForTests = null
         removeTaskForTests = null
+        pendingTransportPauseForTests = null
         passBatches?.cancel()
         passBatches = null
         decidedRefresh?.cancel()
@@ -387,6 +407,10 @@ class PlaybackService : MediaLibraryService() {
     }
 
     companion object {
+        private var replayGainPlayer: Player? = null
+
+        internal fun replayGainSnippetQueue(): ReplayGainSnippetQueue? = replayGainPlayer?.replayGainSnippetQueue()
+
         const val NOTIFICATION_CHANNEL_ID = "playback"
 
         /** After the system's window for notification updates (§3.7). */
@@ -417,6 +441,10 @@ class PlaybackService : MediaLibraryService() {
         @VisibleForTesting
         @Volatile
         var removeTaskForTests: (() -> Unit)? = null
+            private set
+
+        @VisibleForTesting
+        internal var pendingTransportPauseForTests: (() -> Boolean)? = null
             private set
 
         /** How often a swipe from recents, or a snippet's hold that one kept, has stopped the service in this process. */

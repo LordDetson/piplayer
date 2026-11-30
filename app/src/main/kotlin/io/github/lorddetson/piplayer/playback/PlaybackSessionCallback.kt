@@ -682,7 +682,7 @@ class PlaybackSessionCallback(
                         result.set(SessionResult(SessionResult.RESULT_SUCCESS))
                     } else {
                         sendOpenSkipped(mediaSession, skipped)
-                        player.pause()
+                        player.pauseForEdit()
                         // Shuffle first, while the player is still empty: the queue then takes the restored order,
                         // or starts a new one at the restored song, instead of shuffle starting one afterwards.
                         restored.order?.let { (player as? SessionPlayer)?.awaitOrder(it, restored.items.map { item -> item.mediaId }) }
@@ -1054,6 +1054,7 @@ class PlaybackSessionCallback(
     private fun mediaItem(song: Song): MediaItem = MediaItem.Builder()
         .setMediaId(song.id.toString())
         .setUri(song.uri)
+        .setTag(song.replayGainItem())
         .setMediaMetadata(SessionItemRefresher.songMetadata(song))
         .build()
 
@@ -1177,7 +1178,7 @@ class PlaybackSessionCallback(
             // An empty player takes the songs as its queue, paused; a restore on its way gives way to it.
             restoreGeneration.incrementAndGet()
             val state = QueueEditing.added(libraryId, tracks)
-            player.pause()
+            player.pauseImmediately()
             player.setMediaItems(songs.mapIndexed { index, song -> mediaItem(song, index + 1L) }, 0, 0)
             player.prepare()
             lastRemoval = null
@@ -1247,10 +1248,10 @@ class PlaybackSessionCallback(
             for (run in runs) player.removeMediaItems(run.first, run.last + 1)
             if (landing != null && player.mediaItemCount > 0) {
                 val row = landing.row - sorted.count { it < landing.row }
-                if (landing.pauses) player.pause()
+                if (landing.pauses) player.pauseImmediately()
                 // With nothing after the removed entry the player may have ended: the seek starts it again.
                 if (player.currentMediaItemIndex != row || landing.pauses || player.playbackState == Player.STATE_ENDED) {
-                    player.seekToDefaultPosition(row)
+                    player.seekForQueueEdit(row)
                 }
             }
         } else {
@@ -1262,8 +1263,8 @@ class PlaybackSessionCallback(
             val after = if (state != null && view != null) QueueEditing.removeRows(state, QueueView(view.keys, view.current), sorted) else null
             val kept = (0 until count).filter { it !in removed }
             val anchor = landing?.row ?: current
-            if (landing?.pauses == true) player.pause()
-            if (anchor != current) player.seekToDefaultPosition(anchor)
+            if (landing?.pauses == true) player.pauseImmediately()
+            if (anchor != current) player.seekForQueueEdit(anchor)
             val newRow = IntArray(count) { -1 }
             kept.forEachIndexed { index, row -> newRow[row] = index }
             currentOrigin = after ?: currentOrigin
@@ -1320,7 +1321,7 @@ class PlaybackSessionCallback(
             }
         }
         if (wasEmpty) player.prepare()
-        removal.current?.takeIf { it < player.mediaItemCount }?.let { player.seekTo(it, removal.positionMs) }
+        removal.current?.takeIf { it < player.mediaItemCount }?.let { player.seekForQueueEdit(it, removal.positionMs) }
         val before = removal.before
         if (before != null) {
             commit(before)

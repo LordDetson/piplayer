@@ -21,8 +21,9 @@ import kotlinx.coroutines.sync.withLock
 /**
  * Keeps queue items up to the library's merged values in place (docs/playback.md §2.6, TI §7.1): an item is replaced only
  * when what it shows differs, with the same URI, so playback does not prepare again. Each replacement costs every
- * controller a new timeline, so only some items are compared: the playing and the next item after each batch of the tag
- * pass ([refresh]) and at each transition, and after a change of decided values the playing item and at most
+ * controller a new timeline, so only some items are compared: the playing item, its next item in play order and its
+ * neighbours for automatic ReplayGain after each tag pass batch ([refresh]) and at each transition. After a decision,
+ * it compares the playing item and at most
  * [DecidedRefresh.MAX_QUEUED] queued items of the files it touched ([refreshDecided]).
  *
  * [songs] reads the songs of file IDs from the library each time, never from a list a screen keeps, which a decision does
@@ -43,6 +44,10 @@ class SessionItemRefresher(
 
     private val listener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = refresh()
+
+        override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+            if (!shuffleModeEnabled) refresh()
+        }
     }
 
     /** From now on, each transition refreshes too. */
@@ -54,8 +59,8 @@ class SessionItemRefresher(
         own.cancel()
     }
 
-    /** Compares the playing and the next item: after a batch of the tag pass, at a transition. */
-    fun refresh() = compare(::currentAndNext)
+    /** Compares the playing item and the relevant neighbouring rows. */
+    fun refresh() = compare(::nearestItems)
 
     /**
      * Compares the playing item and the queued items of [files], whose decided values changed (TI §7.1), or the playing
@@ -107,11 +112,18 @@ class SessionItemRefresher(
     private fun fileAt(index: Int): Long? =
         if (index in 0 until player.mediaItemCount) QueueIds.fileId(player.getMediaItemAt(index).mediaId) else null
 
-    private fun currentAndNext(): List<Int> {
+    private fun nearestItems(): List<Int> {
         val current = player.currentMediaItemIndex
         if (current == C.INDEX_UNSET) return emptyList()
-        val next = player.nextMediaItemIndex
-        return if (next == C.INDEX_UNSET || next == current) listOf(current) else listOf(current, next)
+        return buildList {
+            add(current)
+            val next = player.nextMediaItemIndex
+            if (next != C.INDEX_UNSET && next != current) add(next)
+            if (!player.shuffleModeEnabled) {
+                if (current > 0) add(current - 1)
+                if (current + 1 < player.mediaItemCount && next != current + 1) add(current + 1)
+            }
+        }.distinct()
     }
 
     private fun decided(files: Set<Long>): List<Int> {
@@ -139,8 +151,9 @@ class SessionItemRefresher(
             item = player.currentMediaItem
             if (index == C.INDEX_UNSET || item == null || item.mediaId != entry.mediaId) return
         }
-        if (item.mediaMetadata.shows(song)) return
-        player.replaceMediaItem(index, item.buildUpon().setMediaMetadata(songMetadata(song)).build())
+        val gain = song.replayGainItem()
+        if (item.mediaMetadata.shows(song) && item.localConfiguration?.tag == gain) return
+        player.replaceMediaItem(index, item.buildUpon().setMediaMetadata(songMetadata(song)).setTag(gain).build())
     }
 
     /** Whether the item shows what [songMetadata] would give [song]: its values and no cover of its own. */

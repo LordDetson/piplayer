@@ -1,6 +1,7 @@
 package io.github.lorddetson.piplayer.library.db
 
 import androidx.room3.Dao
+import androidx.room3.Embedded
 import androidx.room3.Insert
 import androidx.room3.Query
 import androidx.room3.RawQuery
@@ -10,9 +11,14 @@ import androidx.room3.Upsert
 import io.github.lorddetson.piplayer.library.sync.StoredFile
 import io.github.lorddetson.piplayer.library.tagpass.DurationSource
 import io.github.lorddetson.piplayer.library.tagpass.PassFile
+import io.github.lorddetson.piplayer.library.values.IndexedReplayGain
 import io.github.lorddetson.piplayer.tagging.contentkey.DurationCheck
 import io.github.lorddetson.piplayer.tagging.contentkey.DurationPlan
 import java.util.UUID
+
+internal const val INDEXED_GAIN_COLUMNS = "rg.track_gain_db AS gain_trackGainDb, rg.track_peak AS gain_trackPeak, " +
+    "rg.album_gain_db AS gain_albumGainDb, rg.album_peak AS gain_albumPeak"
+internal const val INDEXED_GAIN_JOIN = " LEFT JOIN track rg ON rg.file_id = f.id AND rg.start_ms = 0"
 
 /** A song as lists show it, with the file ID of PiPlayer and the ID of the media index. */
 data class SongRow(
@@ -22,6 +28,13 @@ data class SongRow(
     val artist: String?,
     val album: String?,
     val durationMs: Long?,
+    val albumKey: String? = null,
+    @Embedded(prefix = "gain_") val indexedGain: IndexedReplayGain? = null,
+)
+
+data class IndexedReplayGainRow(
+    val fileId: Long,
+    @Embedded(prefix = "gain_") val indexedGain: IndexedReplayGain?,
 )
 
 @Dao
@@ -287,10 +300,18 @@ interface LibraryDao {
     suspend fun readAgain(fileIds: List<Long>)
 
     @Query(
-        "SELECT f.id AS fileId, f.media_store_id AS mediaStoreId, d.title, d.artist, d.album, d.duration_ms AS durationMs " +
-            "FROM track_display d JOIN audio_file f ON f.id = d.file_id WHERE d.file_id IN (:fileIds)",
+        "SELECT f.id AS fileId, f.media_store_id AS mediaStoreId, d.title, d.artist, d.album, d.duration_ms AS durationMs, " +
+            "d.album_key AS albumKey, $INDEXED_GAIN_COLUMNS FROM track_display d JOIN audio_file f ON f.id = d.file_id" +
+            "$INDEXED_GAIN_JOIN WHERE d.file_id IN (:fileIds)",
     )
     suspend fun songRowsOf(fileIds: List<Long>): List<SongRow>
+
+    @Query(
+        "SELECT f.id AS fileId, $INDEXED_GAIN_COLUMNS FROM audio_file f$INDEXED_GAIN_JOIN " +
+            "WHERE f.media_store_id = :mediaStoreId " +
+            "AND (f.volume_name = :volume OR (:volume = 'external' AND f.volume_name != 'internal')) LIMIT 2",
+    )
+    suspend fun indexedReplayGain(volume: String, mediaStoreId: Long): List<IndexedReplayGainRow>
 
     /** The songs of a list (docs/library.md §6.3), built by `LibraryLists`. */
     @RawQuery
@@ -695,6 +716,8 @@ data class ListSongRow(
     val reasons: Int? = null,
     /** In Songs missing information, whether the song carries the Skip mark (TI §1); other lists select none. */
     val skipped: Boolean = false,
+    val albumKey: String? = null,
+    @Embedded(prefix = "gain_") val indexedGain: IndexedReplayGain? = null,
 )
 
 /** An album key with what its visible songs say of it. */
@@ -741,6 +764,8 @@ data class PlaylistFileRow(
     val album: String?,
     val durationMs: Long?,
     val discNumber: Int?,
+    val albumKey: String? = null,
+    @Embedded(prefix = "gain_") val indexedGain: IndexedReplayGain? = null,
 )
 
 /** A file with its content key, as the attach pass reads it. */

@@ -33,7 +33,13 @@ internal fun generalConfiguration(preferences: Preferences): ConfigurationPatch 
         ),
         tagWriting = TagWritingPatch(writing.id3v1, writing.cover),
         sleepTimer = SleepTimerPatch(timer.hours, timer.minutes, timer.finishTrack),
-        playback = PlaybackOptionsPatch(playback.speedPercent, playback.pitchSemitones, playback.skipSilence),
+        playback = PlaybackOptionsPatch(
+            speedPercent = playback.speedPercent,
+            pitchSemitones = playback.pitchSemitones,
+            skipSilence = playback.skipSilence,
+            replayGain = ReplayGainPatch(playback.replayGain.mode, playback.replayGain.preampDb, playback.replayGain.preventClipping),
+            transportFades = playback.transportFades,
+        ),
     )
 }
 
@@ -96,6 +102,10 @@ internal fun mergeGeneralConfiguration(
     setting(options, "playback.speedPercent", PlaybackOptionsStore.SPEED_PERCENT, stored.playback.speedPercent, playback.speedPercent) { it }
     setting(options, "playback.pitchSemitones", PlaybackOptionsStore.PITCH_SEMITONES, stored.playback.pitchSemitones, playback.pitchSemitones) { it }
     setting(options, "playback.skipSilence", PlaybackOptionsStore.SKIP_SILENCE, stored.playback.skipSilence, playback.skipSilence) { it }
+    setting(options, "playback.replayGain.mode", PlaybackOptionsStore.REPLAY_GAIN_MODE, stored.playback.replayGain.mode?.id, playback.replayGain.mode?.id) { it }
+    setting(options, "playback.replayGain.preampDb", PlaybackOptionsStore.REPLAY_GAIN_PREAMP, stored.playback.replayGain.preampDb, playback.replayGain.preampDb) { it }
+    setting(options, "playback.replayGain.preventClipping", PlaybackOptionsStore.REPLAY_GAIN_PROTECTION, stored.playback.replayGain.preventClipping, playback.replayGain.preventClipping) { it }
+    setting(options, "playback.transportFades", PlaybackOptionsStore.TRANSPORT_FADES, stored.playback.transportFades, playback.transportFades) { it }
     return changes
 }
 

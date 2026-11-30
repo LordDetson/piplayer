@@ -1,6 +1,8 @@
 package io.github.lorddetson.piplayer.settings.configuration
 
 import io.github.lorddetson.piplayer.settings.PlaybackOptions
+import io.github.lorddetson.piplayer.settings.ReplayGainMode
+import io.github.lorddetson.piplayer.settings.ReplayGainOptions
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -10,11 +12,22 @@ internal data class PlaybackOptionsPatch(
     val speedPercent: Int? = null,
     val pitchSemitones: Int? = null,
     val skipSilence: Boolean? = null,
+    val replayGain: ReplayGainPatch = ReplayGainPatch(),
+    val transportFades: Boolean? = null,
 ) {
+    val hasAudioEffects: Boolean get() = transportFades != null || replayGain != ReplayGainPatch()
+
     val isValid: Boolean
         get() = (speedPercent == null || speedPercent in PlaybackOptions.MIN_SPEED_PERCENT..PlaybackOptions.MAX_SPEED_PERCENT) &&
-            (pitchSemitones == null || pitchSemitones in PlaybackOptions.MIN_PITCH_SEMITONES..PlaybackOptions.MAX_PITCH_SEMITONES)
+            (pitchSemitones == null || pitchSemitones in PlaybackOptions.MIN_PITCH_SEMITONES..PlaybackOptions.MAX_PITCH_SEMITONES) &&
+            (replayGain.preampDb == null || replayGain.preampDb in ReplayGainOptions.preampRange)
 }
+
+internal data class ReplayGainPatch(
+    val mode: ReplayGainMode? = null,
+    val preampDb: Int? = null,
+    val preventClipping: Boolean? = null,
+)
 
 internal fun playbackOptionsJson(patch: PlaybackOptionsPatch): JsonObject {
     require(patch.isValid)
@@ -22,14 +35,30 @@ internal fun playbackOptionsJson(patch: PlaybackOptionsPatch): JsonObject {
         patch.speedPercent?.let { put("speedPercent", it) }
         patch.pitchSemitones?.let { put("pitchSemitones", it) }
         patch.skipSilence?.let { put("skipSilence", it) }
+        if (patch.replayGain != ReplayGainPatch()) {
+            put("replayGain", buildJsonObject {
+                patch.replayGain.mode?.let { put("mode", it.id) }
+                patch.replayGain.preampDb?.let { put("preampDb", it) }
+                patch.replayGain.preventClipping?.let { put("preventClipping", it) }
+            })
+        }
+        patch.transportFades?.let { put("transportFades", it) }
     }
 }
 
-internal fun readPlaybackOptions(value: JsonElement): PlaybackOptionsPatch {
-    val fields = value.documentObject("speedPercent", "pitchSemitones", "skipSilence")
+internal fun readPlaybackOptions(value: JsonElement, allowAudioEffects: Boolean): PlaybackOptionsPatch {
+    val fields = value.documentObject("speedPercent", "pitchSemitones", "skipSilence", "replayGain", "transportFades")
+    require(allowAudioEffects || "replayGain" !in fields && "transportFades" !in fields)
+    val gain = fields["replayGain"]?.documentObject("mode", "preampDb", "preventClipping").orEmpty()
     return PlaybackOptionsPatch(
         speedPercent = fields["speedPercent"]?.documentInt(),
         pitchSemitones = fields["pitchSemitones"]?.documentInt(),
         skipSilence = fields["skipSilence"]?.documentBoolean(),
+        replayGain = ReplayGainPatch(
+            mode = gain["mode"]?.let { requireNotNull(ReplayGainMode.fromId(it.documentString())) },
+            preampDb = gain["preampDb"]?.documentInt(),
+            preventClipping = gain["preventClipping"]?.documentBoolean(),
+        ),
+        transportFades = fields["transportFades"]?.documentBoolean(),
     ).also { require(it.isValid) }
 }

@@ -4,6 +4,8 @@ import android.content.ContentUris
 import android.provider.MediaStore
 import androidx.room3.RoomRawQuery
 import androidx.room3.withWriteTransaction
+import io.github.lorddetson.piplayer.library.db.INDEXED_GAIN_COLUMNS
+import io.github.lorddetson.piplayer.library.db.INDEXED_GAIN_JOIN
 import io.github.lorddetson.piplayer.library.db.LibraryDatabase
 import io.github.lorddetson.piplayer.library.db.PlaylistFileRow
 import io.github.lorddetson.piplayer.library.identity.Hex
@@ -247,6 +249,8 @@ class PlaylistLibrary(private val access: LibraryTrackRefs.Access, private val u
         durationMs = file.durationMs,
         mediaStoreId = file.mediaStoreId,
         discNumber = file.discNumber,
+        albumKey = file.albumKey,
+        indexedGain = file.indexedGain,
     )
 
     private fun hintFile(file: PlaylistFileRow) =
@@ -264,7 +268,8 @@ class PlaylistLibrary(private val access: LibraryTrackRefs.Access, private val u
         private const val FILES =
             "SELECT f.id AS fileId, f.media_store_id AS mediaStoreId, f.volume_name AS volume, f.relative_path AS relativePath, " +
                 "f.display_name AS displayName, f.content_key AS contentKey, f.duration_ms AS fileDurationMs, d.title, d.artist, " +
-                "d.album, d.duration_ms AS durationMs, d.disc_number AS discNumber FROM audio_file f JOIN track_display d ON d.file_id = f.id"
+                "d.album, d.duration_ms AS durationMs, d.disc_number AS discNumber, d.album_key AS albumKey, $INDEXED_GAIN_COLUMNS " +
+                "FROM audio_file f JOIN track_display d ON d.file_id = f.id$INDEXED_GAIN_JOIN"
 
         private fun identityPlace(row: PlaylistEntryRow): Place? {
             val volume = row.identityVolume ?: return null

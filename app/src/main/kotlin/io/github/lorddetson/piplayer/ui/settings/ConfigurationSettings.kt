@@ -38,12 +38,14 @@ import io.github.lorddetson.piplayer.R
 import io.github.lorddetson.piplayer.nativelib.taglib.Id3v1WritePolicy
 import io.github.lorddetson.piplayer.settings.NowPlayingLayout
 import io.github.lorddetson.piplayer.settings.LibraryRowOptions
+import io.github.lorddetson.piplayer.settings.ReplayGainMode
 import io.github.lorddetson.piplayer.settings.ThemeOptionsJson
 import io.github.lorddetson.piplayer.settings.ThemeShapes
 import io.github.lorddetson.piplayer.settings.ThemeMode
 import io.github.lorddetson.piplayer.settings.configuration.ConfigurationChange
 import io.github.lorddetson.piplayer.settings.configuration.ConfigurationPreview
 import io.github.lorddetson.piplayer.settings.configuration.ConfigurationSection
+import io.github.lorddetson.piplayer.ui.player.label
 import io.github.lorddetson.piplayer.tagging.write.TagCoverPreset
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -244,6 +246,10 @@ private fun ConfigurationChangeRow(change: ConfigurationChange, themeNames: Map<
         "playback.speedPercent" -> stringResource(R.string.playback_options_speed)
         "playback.pitchSemitones" -> stringResource(R.string.playback_options_pitch)
         "playback.skipSilence" -> stringResource(R.string.playback_options_skip_silence)
+        "playback.replayGain.mode" -> stringResource(R.string.playback_options_gain)
+        "playback.replayGain.preampDb" -> stringResource(R.string.playback_options_gain_preamp)
+        "playback.replayGain.preventClipping" -> stringResource(R.string.playback_options_gain_protection)
+        "playback.transportFades" -> stringResource(R.string.playback_options_transport_fades)
         "appearance.builtInTheme" -> stringResource(R.string.settings_theme)
         "appearance.activeTheme" -> stringResource(R.string.configuration_active_theme)
         "appearance.nowPlayingMoodBackground" -> stringResource(R.string.settings_now_playing_mood_background)
@@ -390,6 +396,8 @@ private fun configurationScalar(
             stringResource(R.string.settings_legacy_encoding_automatic)
         path == "library.foldersMode" ->
             stringResource(if (content == "tree") R.string.folders_mode_tree else R.string.folders_mode_levels)
+        path == "playback.replayGain.mode" -> ReplayGainMode.fromId(content)?.let { stringResource(it.label) } ?: content
+        path == "playback.replayGain.preampDb" -> stringResource(R.string.playback_options_gain_decibels, content)
         path == "tagWriting.id3v1" -> Id3v1WritePolicy.entries.firstOrNull { it.name.equals(content, ignoreCase = true) }
             ?.let { stringResource(it.label()) } ?: content
         path == "tagWriting.cover" -> TagCoverPreset.entries.firstOrNull { it.name.equals(content, ignoreCase = true) }

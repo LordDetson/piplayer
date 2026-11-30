@@ -6,12 +6,15 @@ import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.flow.first
 
 internal data class PlaybackOptions(
     val speedPercent: Int = NORMAL_SPEED_PERCENT,
     val pitchSemitones: Int = 0,
     val skipSilence: Boolean = false,
+    val replayGain: ReplayGainOptions = ReplayGainOptions(),
+    val transportFades: Boolean = false,
 ) {
     companion object {
         const val MIN_SPEED_PERCENT = 25
@@ -40,12 +43,22 @@ internal class PlaybackOptionsStore(private val file: DataStore<Preferences>) {
         val SPEED_PERCENT = intPreferencesKey("playback_speed_percent")
         val PITCH_SEMITONES = intPreferencesKey("playback_pitch_semitones")
         val SKIP_SILENCE = booleanPreferencesKey("playback_skip_silence")
+        val REPLAY_GAIN_MODE = stringPreferencesKey("playback_replay_gain_mode")
+        val REPLAY_GAIN_PREAMP = intPreferencesKey("playback_replay_gain_preamp_db")
+        val REPLAY_GAIN_PROTECTION = booleanPreferencesKey("playback_replay_gain_prevent_clipping")
+        val TRANSPORT_FADES = booleanPreferencesKey("playback_transport_fades")
 
         fun read(prefs: Preferences) = PlaybackOptions(
             speedPercent = (prefs.asMap()[SPEED_PERCENT] as? Int)?.takeIf { it in PlaybackOptions.speedRange }
                 ?: PlaybackOptions.NORMAL_SPEED_PERCENT,
             pitchSemitones = (prefs.asMap()[PITCH_SEMITONES] as? Int)?.takeIf { it in PlaybackOptions.pitchRange } ?: 0,
             skipSilence = prefs.asMap()[SKIP_SILENCE] as? Boolean ?: false,
+            replayGain = ReplayGainOptions(
+                mode = ReplayGainMode.fromId(prefs.asMap()[REPLAY_GAIN_MODE] as? String) ?: ReplayGainMode.OFF,
+                preampDb = (prefs.asMap()[REPLAY_GAIN_PREAMP] as? Int)?.takeIf { it in ReplayGainOptions.preampRange } ?: 0,
+                preventClipping = prefs.asMap()[REPLAY_GAIN_PROTECTION] as? Boolean ?: true,
+            ),
+            transportFades = prefs.asMap()[TRANSPORT_FADES] as? Boolean ?: false,
         )
 
         /** Keep the raw preferences of fields whose effective values are unchanged. */
@@ -54,6 +67,12 @@ internal class PlaybackOptionsStore(private val file: DataStore<Preferences>) {
             if (previous.speedPercent != options.speedPercent) prefs[SPEED_PERCENT] = options.speedPercent
             if (previous.pitchSemitones != options.pitchSemitones) prefs[PITCH_SEMITONES] = options.pitchSemitones
             if (previous.skipSilence != options.skipSilence) prefs[SKIP_SILENCE] = options.skipSilence
+            if (previous.replayGain.mode != options.replayGain.mode) prefs[REPLAY_GAIN_MODE] = options.replayGain.mode.id
+            if (previous.replayGain.preampDb != options.replayGain.preampDb) prefs[REPLAY_GAIN_PREAMP] = options.replayGain.preampDb
+            if (previous.replayGain.preventClipping != options.replayGain.preventClipping) {
+                prefs[REPLAY_GAIN_PROTECTION] = options.replayGain.preventClipping
+            }
+            if (previous.transportFades != options.transportFades) prefs[TRANSPORT_FADES] = options.transportFades
         }
     }
 }

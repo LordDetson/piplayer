@@ -43,6 +43,15 @@ and silence skipping off. The three portable fields are `playback.speedPercent`,
 Radio starts with neutral options and the player restores local preferences on the next local track. Standard
 external playback commands continue to affect the current session.
 
+Configuration version 5 adds `playback.replayGain` with `mode` (`off`, `track`, `album`, or `automatic`),
+`preampDb` (an integer from -12 to +12), and `preventClipping` (a boolean). `playback.transportFades` is a
+boolean. The defaults are ReplayGain off, zero preamp, peak protection on, and fades off.
+Automatic mode uses album gain when an adjacent track is from the same library album and shuffle is off.
+Files without a usable gain play at their original level. With peak protection enabled, missing peak information
+limits gain to the original level. Fades follow local play, pause, and seek commands. Seeking goes to the new
+position immediately, and audio fades in when playback resumes. An omitted field retains its current value,
+including when importing versions 1 through 4. Full exports include the audio settings and write version 5.
+
 The following file sets the minimum track duration to zero.
 
 ```json

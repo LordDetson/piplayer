@@ -1,5 +1,7 @@
 package io.github.lorddetson.piplayer.library.songs
 
+import io.github.lorddetson.piplayer.library.values.IndexedReplayGain
+
 /**
  * A song of the list (docs/playback.md §2.1, docs/library.md §1.4, §8.4). [id] is the file ID of PiPlayer, which also
  * names the song in queue requests and media IDs; [uri] is what the player opens, [artist] null when unknown,
@@ -21,6 +23,9 @@ data class Song(
     val reasons: Int? = null,
     /** In Songs missing information, whether the user skipped the song (TI §1): its row says so after its reasons. */
     val skipped: Boolean = false,
+    /** The library's album identity, shared across tracks of a compilation or a multidisc release. */
+    val albumKey: String? = null,
+    val indexedGain: IndexedReplayGain? = null,
 )
 
 /** Where the songs of the list come from: the library, or a test's own list. */

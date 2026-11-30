@@ -70,7 +70,7 @@ class ConfigurationCustomTabsTest {
 
         val applied = store.apply(preview.preview) as ConfigurationWriteResult.Applied
         val exported = store.export().decodeToString()
-        assertThat(exported).contains("\"version\": 4", playlistTab, rulesTab, "Road trip", "Bach")
+        assertThat(exported).contains("\"version\": 5", playlistTab, rulesTab, "Road trip", "Bach")
         assertThat(store.preview(exported.byteInputStream())).isInstanceOf(ConfigurationPreviewResult.Ready::class.java)
         file.edit { it[HiddenFiles.SHOW_RECORDINGS] = true }
         assertThat(store.undo(applied.undo)).isInstanceOf(ConfigurationWriteResult.Restored::class.java)

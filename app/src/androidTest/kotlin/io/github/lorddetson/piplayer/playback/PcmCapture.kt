@@ -95,14 +95,19 @@ class PcmCapture(private val seconds: Double) : TeeAudioProcessor.AudioBufferSin
     }
 
     /** The playback service's renderers, with the audio output passing through [capture]. */
-    class Renderers(context: Context, private val capture: TeeAudioProcessor.AudioBufferSink) :
-        PlaybackRenderers(context) {
+    internal class Renderers(
+        context: Context,
+        private val capture: TeeAudioProcessor.AudioBufferSink,
+        private val replayGain: ReplayGainPlayback? = null,
+    ) :
+        PlaybackRenderers(context, replayGain, null) {
 
         override fun buildAudioSink(
             context: Context,
             enableFloatOutput: Boolean,
             enableAudioTrackPlaybackParams: Boolean,
-        ): AudioSink = DefaultAudioSink.Builder(context)
+        ): AudioSink = replayGain?.buildAudioSink(context, enableAudioTrackPlaybackParams, arrayOf(TeeAudioProcessor(capture)))
+            ?: DefaultAudioSink.Builder(context)
             .setAudioProcessors(arrayOf(TeeAudioProcessor(capture)))
             .build()
     }

@@ -6,12 +6,15 @@ import io.github.lorddetson.piplayer.library.FakeMediaIndex
 import io.github.lorddetson.piplayer.library.FakeMediaIndex.Companion.PRIMARY
 import io.github.lorddetson.piplayer.library.FakeMediaIndex.Companion.row
 import io.github.lorddetson.piplayer.library.FakeRules
+import io.github.lorddetson.piplayer.library.db.IndexedReplayGainRow
 import io.github.lorddetson.piplayer.library.db.LibraryDatabase
 import io.github.lorddetson.piplayer.library.db.TrackEntity
 import io.github.lorddetson.piplayer.library.sync.LibrarySync
 import io.github.lorddetson.piplayer.library.sync.MediaKinds
 import io.github.lorddetson.piplayer.library.sync.TrackDisplayWriter
+import io.github.lorddetson.piplayer.library.values.IndexedReplayGain
 import io.github.lorddetson.piplayer.library.values.TrackTags
+import io.github.lorddetson.piplayer.playback.replayGainItem
 import io.github.lorddetson.piplayer.settings.HiddenFiles
 import kotlinx.coroutines.runBlocking
 import org.assertj.core.api.Assertions.assertThat
@@ -97,6 +100,34 @@ class LibraryListsTest {
         assertThat(songs.map { it.discNumber }).containsExactly(1, 2)
         assertThat(ids(SongQuery.album(first.key))).containsExactly(2L, 1L)
         assertThat(ids(SongQuery.album(first.key).copy(reversed = true))).containsExactly(1L, 2L)
+    }
+
+    @Test
+    fun queueSongsAndSnippetLookupCarryOnlyTheirOwnIndexedReplayGain() {
+        val taggedId = fileOf(3)
+        val untaggedId = fileOf(4)
+        val expected = IndexedReplayGain(-6.0, 0.125, 1.0, 0.75)
+        val dao = database.library()
+        runBlocking {
+            dao.addTrack(TrackEntity.of(taggedId, TrackTags(
+                trackGainDb = expected.trackGainDb, trackPeak = expected.trackPeak,
+                albumGainDb = expected.albumGainDb, albumPeak = expected.albumPeak,
+            )))
+            assertThat(dao.songRowsOf(listOf(taggedId, untaggedId)).associate { it.fileId to it.indexedGain })
+                .containsEntry(taggedId, expected).containsEntry(untaggedId, null)
+            val match = IndexedReplayGainRow(taggedId, expected)
+            assertThat(dao.indexedReplayGain("external", 3)).containsExactly(match)
+            assertThat(dao.indexedReplayGain(PRIMARY, 3)).containsExactly(match)
+            assertThat(dao.indexedReplayGain("other-volume", 3)).isEmpty()
+        }
+
+        val albumSongs = lists.songs(SongQuery.album(second.key))
+        val tagged = checkNotNull(albumSongs.first().replayGainItem())
+        val untagged = checkNotNull(albumSongs.last().replayGainItem())
+        assertThat(tagged.albumKey).isEqualTo(untagged.albumKey)
+        assertThat(tagged.indexedGain).isEqualTo(expected)
+        assertThat(untagged.indexedGain).isNull()
+        assertThat(lists.songsById(listOf(taggedId))[taggedId]?.replayGainItem()).isEqualTo(tagged)
     }
 
     @Test

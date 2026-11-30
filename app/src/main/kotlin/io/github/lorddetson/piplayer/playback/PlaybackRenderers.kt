@@ -7,6 +7,8 @@ import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.DecoderReuseEvaluation
+import androidx.media3.exoplayer.FormatHolder
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
@@ -17,7 +19,22 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 
 /** The renderers of the playback service (docs/playback.md §1.2). */
 @OptIn(UnstableApi::class)
-open class PlaybackRenderers(context: Context) : DefaultRenderersFactory(context) {
+open class PlaybackRenderers internal constructor(
+    context: Context,
+    private val replayGain: ReplayGainPlayback?,
+    private val transportFadeOutput: TransportFadeOutput?,
+) : DefaultRenderersFactory(context) {
+    constructor(context: Context) : this(context, null, null)
+
+    override fun buildAudioSink(
+        context: Context,
+        enableFloatOutput: Boolean,
+        enableAudioOutputPlaybackParams: Boolean,
+    ): AudioSink? {
+        val sink = replayGain?.buildAudioSink(context, enableAudioOutputPlaybackParams)
+            ?: super.buildAudioSink(context, enableFloatOutput, enableAudioOutputPlaybackParams)
+        return sink?.let { transportFadeOutput?.wrap(it) ?: it }
+    }
 
     /** Media3's audio renderer, built as Media3 1.11 builds it; PiPlayer has no extension decoders. */
     override fun buildAudioRenderers(
@@ -32,7 +49,7 @@ open class PlaybackRenderers(context: Context) : DefaultRenderersFactory(context
     ) {
         out += AudioRenderer(
             context, codecAdapterFactory, mediaCodecSelector, enableDecoderFallback, eventHandler, eventListener,
-            audioSink,
+            audioSink, replayGain,
         )
     }
 
@@ -48,10 +65,20 @@ open class PlaybackRenderers(context: Context) : DefaultRenderersFactory(context
         eventHandler: Handler,
         eventListener: AudioRendererEventListener,
         audioSink: AudioSink,
+        private val replayGain: ReplayGainPlayback?,
     ) : MediaCodecAudioRenderer(
         context, codecAdapterFactory, mediaCodecSelector, enableDecoderFallback, eventHandler, eventListener,
         audioSink,
     ) {
+        override fun onInputFormatChanged(formatHolder: FormatHolder): DecoderReuseEvaluation? {
+            // Output can still belong to an earlier period after the renderer advances its input period.
+            val input = formatHolder.format
+            if (replayGain != null && input != null) {
+                formatHolder.format = replayGain.streamFormat(input, getMediaPeriodId()?.periodUid, getTimeline())
+            }
+            return super.onInputFormatChanged(formatHolder)
+        }
+
         override fun getCodecMaxInputSize(
             codecInfo: MediaCodecInfo,
             format: Format,

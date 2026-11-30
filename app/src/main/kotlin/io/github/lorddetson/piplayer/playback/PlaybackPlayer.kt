@@ -30,7 +30,15 @@ object PlaybackPlayer {
      * requests its own transient focus.
      */
     fun builder(context: Context, handleAudioFocus: Boolean = true): ExoPlayer.Builder =
-        ExoPlayer.Builder(context, PlaybackRenderers(context), mediaSources(context))
+        builder(context, handleAudioFocus, replayGain = null)
+
+    internal fun builder(
+        context: Context,
+        handleAudioFocus: Boolean = true,
+        replayGain: ReplayGainPlayback?,
+        transportFadeOutput: TransportFadeOutput? = null,
+    ): ExoPlayer.Builder =
+        ExoPlayer.Builder(context, PlaybackRenderers(context, replayGain, transportFadeOutput), mediaSources(context))
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
                 handleAudioFocus,

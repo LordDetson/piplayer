@@ -1,6 +1,7 @@
 package io.github.lorddetson.piplayer.ui.player
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -9,6 +10,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -26,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -42,6 +46,8 @@ import io.github.lorddetson.piplayer.R
 import io.github.lorddetson.piplayer.playback.PlaybackOptionChange
 import io.github.lorddetson.piplayer.settings.PlaybackOptions
 import io.github.lorddetson.piplayer.settings.PlaybackOptionsStore
+import io.github.lorddetson.piplayer.settings.ReplayGainMode
+import io.github.lorddetson.piplayer.settings.ReplayGainOptions
 import java.io.IOException
 import java.text.NumberFormat
 import kotlin.math.log2
@@ -57,11 +63,11 @@ internal fun PlaybackOptionsSheet(player: MediaController, onDismiss: () -> Unit
     val locale = LocalConfiguration.current.locales[0]
     val percentFormat = remember(locale) { NumberFormat.getPercentInstance(locale).apply { maximumFractionDigits = 2 } }
     val pitchFormat = remember(locale) { NumberFormat.getNumberInstance(locale).apply { maximumFractionDigits = 2 } }
-    val silenceChanges = remember(context) {
-        PlaybackOptionsStore(context).changes.map { PlaybackOptionsStore.read(it).skipSilence }
+    val optionsChanges = remember(context) {
+        PlaybackOptionsStore(context).changes.map { PlaybackOptionsStore.read(it) }
             .catch { if (it !is IOException) throw it }
     }
-    val skipSilence by silenceChanges.collectAsStateWithLifecycle(initialValue = false)
+    val options by optionsChanges.collectAsStateWithLifecycle(initialValue = PlaybackOptions.DEFAULT)
     var parameters by remember(player) { mutableStateOf(player.playbackParameters) }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
@@ -102,16 +108,20 @@ internal fun PlaybackOptionsSheet(player: MediaController, onDismiss: () -> Unit
                 format = { pitchFormat.format(it + 0.0) },
                 onSelect = { player.changePlaybackOptions(PlaybackOptionChange(pitchSemitones = it)) },
             )
-            Row(
-                Modifier.testTag("playback-options-skip-silence").fillMaxWidth()
-                    .toggleable(value = skipSilence, role = Role.Switch) {
-                        player.changePlaybackOptions(PlaybackOptionChange(toggleSkipSilence = true))
-                    }.padding(vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            PlaybackOptionSwitch(
+                stringResource(R.string.playback_options_skip_silence),
+                "playback-options-skip-silence",
+                options.skipSilence,
             ) {
-                Text(stringResource(R.string.playback_options_skip_silence), Modifier.weight(1f))
-                Switch(checked = skipSilence, onCheckedChange = null)
+                player.changePlaybackOptions(PlaybackOptionChange(toggleSkipSilence = true))
+            }
+            ReplayGainControls(options.replayGain, pitchFormat) { player.changePlaybackOptions(it) }
+            PlaybackOptionSwitch(
+                stringResource(R.string.playback_options_transport_fades),
+                "playback-options-transport-fades",
+                options.transportFades,
+            ) { enabled ->
+                player.changePlaybackOptions(PlaybackOptionChange(transportFades = enabled))
             }
             OutlinedButton(
                 onClick = { player.changePlaybackOptions(PlaybackOptionChange.RESET) },
@@ -120,6 +130,80 @@ internal fun PlaybackOptionsSheet(player: MediaController, onDismiss: () -> Unit
                 Text(stringResource(R.string.playback_options_reset))
             }
         }
+    }
+}
+
+@Composable
+private fun ReplayGainControls(options: ReplayGainOptions, numbers: NumberFormat, onChange: (PlaybackOptionChange) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    val title = stringResource(R.string.playback_options_gain)
+    val selected = stringResource(options.mode.label)
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, Modifier.weight(1f))
+        Box {
+            OutlinedButton(
+                onClick = { expanded = true },
+                modifier = Modifier.testTag("playback-options-gain-mode").semantics {
+                    contentDescription = title
+                    stateDescription = selected
+                },
+            ) { Text(selected) }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                for (mode in ReplayGainMode.entries) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(mode.label)) },
+                        onClick = {
+                            expanded = false
+                            onChange(PlaybackOptionChange(replayGainMode = mode))
+                        },
+                        modifier = Modifier.testTag("playback-options-gain-${mode.id}"),
+                    )
+                }
+            }
+        }
+    }
+    if (options.mode != ReplayGainMode.OFF) {
+        val resources = LocalResources.current
+        val range = ReplayGainOptions.preampRange
+        PlaybackParameterSlider(
+            label = stringResource(R.string.playback_options_gain_preamp),
+            tag = "playback-options-gain-preamp",
+            effectiveValue = options.preampDb.toFloat(),
+            range = range,
+            steps = range.last - range.first - 1,
+            format = { resources.getString(R.string.playback_options_gain_decibels, numbers.format(it)) },
+            onSelect = { onChange(PlaybackOptionChange(replayGainPreampDb = it)) },
+        )
+        PlaybackOptionSwitch(
+            stringResource(R.string.playback_options_gain_protection),
+            "playback-options-gain-protection",
+            options.preventClipping,
+        ) { enabled -> onChange(PlaybackOptionChange(replayGainPreventClipping = enabled)) }
+    }
+}
+
+internal val ReplayGainMode.label: Int
+    get() = when (this) {
+        ReplayGainMode.OFF -> R.string.playback_options_gain_off
+        ReplayGainMode.TRACK -> R.string.playback_options_gain_track
+        ReplayGainMode.ALBUM -> R.string.playback_options_gain_album
+        ReplayGainMode.AUTOMATIC -> R.string.playback_options_gain_auto
+    }
+
+@Composable
+private fun PlaybackOptionSwitch(label: String, tag: String, enabled: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.testTag(tag).fillMaxWidth().toggleable(value = enabled, role = Role.Switch, onValueChange = onChange)
+            .padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, Modifier.weight(1f))
+        Switch(checked = enabled, onCheckedChange = null)
     }
 }
 
