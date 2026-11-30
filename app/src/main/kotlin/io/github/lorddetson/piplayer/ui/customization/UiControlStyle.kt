@@ -265,11 +265,23 @@ private fun decodeBitmap(bytes: ByteArray, maximumEdge: Int, sample: Boolean = f
 private fun UiIconAsset.asPainter(vectorColor: Color): Painter? {
     if (!isValid) return null
     if (format == UiIconFormat.SVG) return svgIconPainter(payload, vectorColor.takeIf { it != Color.Unspecified } ?: Color.Black)
+    return decodeIconBitmap()?.let { BitmapPainter(it.asImageBitmap()) }
+}
+
+internal fun canRenderUiIcon(icon: UiIconAsset): Boolean {
+    if (!icon.isValid) return false
+    if (icon.format == UiIconFormat.SVG) return svgIconPainter(icon.payload) != null
+    val bitmap = icon.decodeIconBitmap() ?: return false
+    bitmap.recycle()
+    return true
+}
+
+private fun UiIconAsset.decodeIconBitmap(): Bitmap? {
     val bytes = try {
         Base64.decode(payload, Base64.NO_WRAP)
     } catch (_: IllegalArgumentException) {
         return null
     }
     if (bytes.rasterIconFormat() != format) return null
-    return decodeBitmap(bytes, ICON_EDGE)?.let { BitmapPainter(it.asImageBitmap()) }
+    return decodeBitmap(bytes, ICON_EDGE)
 }

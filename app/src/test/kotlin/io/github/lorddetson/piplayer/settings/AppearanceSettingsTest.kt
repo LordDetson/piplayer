@@ -2,6 +2,7 @@ package io.github.lorddetson.piplayer.settings
 
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.mutablePreferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
 import io.github.lorddetson.piplayer.settings.librarytabs.LibraryTabsSettings
@@ -269,6 +270,131 @@ class AppearanceSettingsTest {
 
         assertThat(file.data.first()).isEqualTo(before)
         assertThat(settings.read()).isEqualTo(Appearance(ThemeMode.DARK, NowPlayingLayout.EXPANDED))
+    }
+
+    @Test
+    fun `an unknown component cannot be saved in an imported theme`() = runBlocking<Unit> {
+        val file = RecordingStore()
+        val settings = AppearanceSettings(file)
+        val before = file.data.first()
+        val missing = UiCanvasItem("now:missing", UiCanvasBounds(0, 0, 100, 100))
+        val canvases = UiThemeCanvases(mapOf(UiSurface.NOW_PLAYING to UiCanvasLayout(listOf(missing))))
+
+        assertThat(settings.applyCustomTheme(imported, canvases = canvases)).isEqualTo(ThemeApplyResult.InvalidTheme)
+        assertThat(file.data.first()).isEqualTo(before)
+    }
+
+    @Test
+    fun `theme apply rechecks a gesture replacement after an inherited control is hidden`() = runBlocking<Unit> {
+        val file = RecordingStore()
+        val settings = AppearanceSettings(file)
+        val json = """{"version":10,"name":"Replacement","base":"dark","canvases":{"gestures":{"surfaces":{
+            "NOW_PLAYING":{"bindings":[{"slot":{"target":{"members":["now:play_pause"]},"gesture":{"builtIn":"SWIPE_LEFT"}},
+            "action":{"id":"NEXT_TRACK"}}],"unbound":[{"target":{"members":["now:cover"]},"gesture":{"builtIn":"SWIPE_LEFT"}}]}
+        }}}}"""
+        val theme = (ThemePackageCodec.decode(json.byteInputStream()) as ThemePackageRead.Loaded).theme
+        val beforePreview = file.data.first()
+        assertThat(settings.canPreviewThemePackage(theme)).isTrue()
+        assertThat(file.data.first()).isEqualTo(beforePreview)
+
+        nowPlayingPanels.Settings(file).edit(ThemeMode.DARK.stored) {
+            it.copy(hidden = it.hidden + NowPlayingElement.PLAY_PAUSE)
+        }
+        val beforeApply = file.data.first()
+        assertThat(beforeApply).isNotEqualTo(beforePreview)
+        assertThat(settings.applyCustomTheme(CustomTheme(theme.name, theme.base), canvases = theme.canvases))
+            .isEqualTo(ThemeApplyResult.InvalidTheme)
+        assertThat(file.data.first()).isEqualTo(beforeApply)
+    }
+
+    @Test
+    fun `a historical theme can assign long press on the native track title`() = runBlocking<Unit> {
+        val file = RecordingStore()
+        val settings = AppearanceSettings(file)
+        val theme = titleLongPressTheme(placed = false)
+        val before = file.data.first()
+
+        assertThat(settings.canPreviewThemePackage(theme)).isTrue()
+        assertThat(file.data.first()).isEqualTo(before)
+        assertThat(settings.applyCustomTheme(CustomTheme(theme.name, theme.base), canvases = theme.canvases))
+            .isInstanceOf(ThemeApplyResult.Applied::class.java)
+        assertThat(UiCanvasSettings.layoutsOf(file.data.first()).gestures).isEqualTo(theme.canvases!!.gestures)
+    }
+
+    @Test
+    fun `a theme must preserve the context menu on a placed track title`() = runBlocking<Unit> {
+        val file = RecordingStore()
+        val settings = AppearanceSettings(file)
+        val theme = titleLongPressTheme(placed = true)
+        val before = file.data.first()
+
+        assertThat(settings.canPreviewThemePackage(theme)).isFalse()
+        assertThat(settings.applyCustomTheme(CustomTheme(theme.name, theme.base), canvases = theme.canvases))
+            .isEqualTo(ThemeApplyResult.InvalidTheme)
+        assertThat(file.data.first()).isEqualTo(before)
+    }
+
+    @Test
+    fun `theme import clears stale geometry at the new theme id when its canvas is empty`() = runBlocking<Unit> {
+        val file = RecordingStore()
+        val settings = AppearanceSettings(file)
+        val orphan = UiCanvasLayout(listOf(UiCanvasItem("now:cover", UiCanvasBounds(0, 0, 100, 100))))
+        file.edit {
+            UiCanvasSettings.store(it, imported.id, UiThemeCanvases(mapOf(UiSurface.NOW_PLAYING to orphan)))
+        }
+        val key = UiCanvasSettings.key(imported.id)
+        assertThat(file.data.first()[key]).isNotNull()
+
+        assertThat(settings.applyCustomTheme(imported)).isInstanceOf(ThemeApplyResult.Applied::class.java)
+        assertThat(file.data.first()[key]).isNull()
+    }
+
+    @Test
+    fun `a historical theme can preserve an optional gesture on a hidden workspace block`() = runBlocking<Unit> {
+        val file = RecordingStore()
+        val settings = AppearanceSettings(file)
+        val json = """{"version":10,"name":"Dormant gesture","base":"dark","canvases":{
+            "panels":{"LIBRARY_WORKSPACE":{"items":[],"hiddenStock":["workspace:mini_player"]}},
+            "gestures":{"surfaces":{"MINI_PLAYER":{"bindings":[
+            {"slot":{"target":{"members":["mini:cover"]},"gesture":{"builtIn":"SWIPE_UP"}},"action":{"id":"VOLUME_UP"}}
+            ]}}}}}"""
+        val theme = (ThemePackageCodec.decode(json.byteInputStream()) as ThemePackageRead.Loaded).theme
+        val before = file.data.first()
+
+        assertThat(settings.canPreviewThemePackage(theme)).isTrue()
+        assertThat(file.data.first()).isEqualTo(before)
+        assertThat(settings.applyCustomTheme(CustomTheme(theme.name, theme.base), canvases = theme.canvases))
+            .isInstanceOf(ThemeApplyResult.Applied::class.java)
+        assertThat(UiCanvasSettings.layoutsOf(file.data.first())).isEqualTo(theme.canvases)
+    }
+
+    @Test
+    fun `a standalone theme can preserve an optional library gesture on a hidden toolbar`() = runBlocking<Unit> {
+        val file = MemoryDataStore()
+        val settings = AppearanceSettings(file)
+        val json = """{"version":10,"name":"Dormant library gesture","base":"system","canvases":{
+            "panels":{"LIBRARY_WORKSPACE":{"items":[],"hiddenStock":["workspace:toolbar"]}},
+            "gestures":{"surfaces":{"LIBRARY":{"bindings":[
+            {"slot":{"target":{"members":["library:title"]},"gesture":{"builtIn":"DOUBLE_TAP"}},
+            "action":{"id":"STOCK_CLICK","targetId":"tab:songs"}}]}}}}}"""
+        val theme = (ThemePackageCodec.decode(json.byteInputStream()) as ThemePackageRead.Loaded).theme
+        val before = file.data.first()
+
+        assertThat(settings.canPreviewThemePackage(theme)).isTrue()
+        assertThat(file.data.first()).isEqualTo(before)
+        assertThat(settings.applyCustomTheme(CustomTheme(theme.name, theme.base), canvases = theme.canvases))
+            .isInstanceOf(ThemeApplyResult.Applied::class.java)
+        assertThat(UiCanvasSettings.layoutsOf(file.data.first())).isEqualTo(theme.canvases)
+    }
+
+    private fun titleLongPressTheme(placed: Boolean): ThemePackage {
+        val panels = if (placed) """"panels":{"NOW_PLAYING":{"items":[
+            {"id":"now:title","bounds":{"x":0,"y":0,"width":400,"height":100}}],"hiddenStock":[]}},""" else ""
+        val json = """{"version":10,"name":"Title gesture","base":"dark","canvases":{${panels}
+            "gestures":{"surfaces":{"NOW_PLAYING":{"bindings":[
+            {"slot":{"target":{"members":["now:title"]},"gesture":{"builtIn":"LONG_PRESS"}},"action":{"id":"VOLUME_UP"}}
+            ]}}}}}"""
+        return (ThemePackageCodec.decode(json.byteInputStream()) as ThemePackageRead.Loaded).theme
     }
 
     private class RecordingStore(nowPlaying: NowPlayingLayout = NowPlayingLayout.EXPANDED) : DataStore<Preferences> {

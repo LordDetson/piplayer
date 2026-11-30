@@ -36,7 +36,9 @@ import io.github.lorddetson.piplayer.settings.PlaylistCatalogOrderSettings
 import io.github.lorddetson.piplayer.settings.SettingsFiles
 import io.github.lorddetson.piplayer.ui.GrantAudioPermission
 import io.github.lorddetson.piplayer.ui.library.LibraryTags
+import io.github.lorddetson.piplayer.ui.library.assertLibraryListRowSlots
 import io.github.lorddetson.piplayer.ui.selection.SelectionTags
+import io.github.lorddetson.piplayer.ui.songs.SongsTags
 import io.github.lorddetson.piplayer.userdata.NewEntry
 import io.github.lorddetson.piplayer.userdata.UserData
 import kotlinx.coroutines.flow.first
@@ -136,6 +138,7 @@ class PlaylistsScreenTest {
         val smart = hasText(text(R.string.smart_favorites)) and hasAnyAncestor(hasTestTag(PlaylistTags.LIST))
         compose.waitUntilAtLeastOneExists(manual, timeoutMillis = 10_000)
         compose.waitUntilAtLeastOneExists(smart, timeoutMillis = 10_000)
+        compose.assertLibraryListRowSlots(PlaylistTags.LIST, "Mix", text(R.string.song_menu, "Mix"))
         assertThat(compose.onNode(manual).fetchSemanticsNode().boundsInRoot.top)
             .isLessThan(compose.onNode(smart).fetchSemanticsNode().boundsInRoot.top)
     }
@@ -236,6 +239,8 @@ class PlaylistsScreenTest {
 
     @Test
     fun theSongMenuAddsToANewPlaylistAndToAnExistingOne() {
+        compose.waitUntilAtLeastOneExists(hasText("Alpha") and hasAnyAncestor(hasTestTag(SongsTags.LIST)), timeoutMillis = 10_000)
+        compose.assertLibraryListRowSlots(SongsTags.LIST, "Alpha", text(R.string.song_menu, "Alpha"))
         tap(hasContentDescription(text(R.string.song_menu, "Alpha")))
         tap(hasText(text(R.string.add_to_playlist)))
         tap(inDialog(hasText(text(R.string.playlist_new))))
@@ -257,6 +262,8 @@ class PlaylistsScreenTest {
     fun anAlbumsMenuAddsItsSongsByTrack() {
         val id = runBlocking { playlists.create("Mix") }
         tab(R.string.tab_albums)
+        compose.waitUntilAtLeastOneExists(hasText("Red Album") and hasAnyAncestor(hasTestTag(LibraryTags.LIST)), timeoutMillis = 10_000)
+        compose.assertLibraryListRowSlots(LibraryTags.LIST, "Red Album", text(R.string.song_menu, "Red Album"))
         tap(hasContentDescription(text(R.string.song_menu, "Red Album")))
         tap(hasText(text(R.string.add_to_playlist)))
         tap(inDialog(hasText("Mix")))
@@ -271,6 +278,8 @@ class PlaylistsScreenTest {
         val id = songsPlaylist(1, 2, 3)
         tab(R.string.tab_playlists)
         tap(hasText("Mix") and hasAnyAncestor(hasTestTag(PlaylistTags.LIST)))
+        compose.waitUntilAtLeastOneExists(hasText("Bravo") and hasAnyAncestor(hasTestTag(PlaylistTags.PAGE_LIST)), timeoutMillis = 10_000)
+        compose.assertLibraryListRowSlots(PlaylistTags.PAGE_LIST, "Bravo", text(R.string.song_menu, "Bravo"), hasArtwork = false)
 
         tap(hasText("Bravo") and hasAnyAncestor(hasTestTag(PlaylistTags.PAGE_LIST)))
         val controller = connectController()

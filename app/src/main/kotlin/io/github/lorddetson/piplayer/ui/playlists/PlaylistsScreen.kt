@@ -76,6 +76,7 @@ import io.github.lorddetson.piplayer.settings.PlaylistCatalogOrderSettings
 import io.github.lorddetson.piplayer.settings.PlaylistSection
 import io.github.lorddetson.piplayer.ui.library.CollectionTile
 import io.github.lorddetson.piplayer.ui.library.LibraryHost
+import io.github.lorddetson.piplayer.ui.library.LibraryListRow
 import io.github.lorddetson.piplayer.ui.library.rememberCollectionSelection
 import io.github.lorddetson.piplayer.ui.player.QueueTarget
 import io.github.lorddetson.piplayer.ui.selection.RowSelection
@@ -508,14 +509,12 @@ private fun CatalogRow(
     if (grid) {
         CollectionTile(name, details, icon, stringResource(openLabel), open, modifier, row, menu)
     } else {
-        ListItem(
-            headlineContent = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            supportingContent = details?.let { { Text(it) } },
-            leadingContent = { Row(verticalAlignment = Alignment.CenterVertically) {
-                SelectionCheck(row)
-                Icon(painterResource(icon), contentDescription = null)
-            } },
-            trailingContent = menu.takeUnless { row.selecting },
+        LibraryListRow(
+            title = name,
+            details = details?.let { text -> { Text(text, modifier = it) } },
+            leadingControl = { SelectionCheck(row) },
+            artwork = { Icon(painterResource(icon), contentDescription = null) },
+            actions = menu.takeUnless { row.selecting },
             modifier = modifier.selectableRow(row, stringResource(openLabel), open),
         )
     }

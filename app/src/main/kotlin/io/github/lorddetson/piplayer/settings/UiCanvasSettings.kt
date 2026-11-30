@@ -287,6 +287,9 @@ internal data class UiThemeCanvases(
         gestures.isValid && (gestures.isEmpty || Json.encodeToString(gestures).encodeToByteArray().size <= THEME_GESTURE_BUDGET)
 }
 
+internal fun Sequence<UiCanvasLayout>.iconAssets(): Sequence<UiIconAsset> =
+    flatMap { panel -> panel.items.asSequence().mapNotNull { it.style.icon } }
+
 internal data class UiCanvasState(val themeId: String, val layouts: UiThemeCanvases)
 
 internal class UiCanvasSettings(private val file: DataStore<Preferences>) {

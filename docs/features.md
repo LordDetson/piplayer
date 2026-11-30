@@ -446,7 +446,8 @@ basic platform equalizer.
 2. User customization, sharing and an MCP server, in this order:
    - a declarative, versioned schema of the UI: theme (colors, type, shapes), the Now Playing layout, the player
      buttons and their order, gestures and list rows; the app draws the screens from it with checked building
-     blocks only, never code, and falls back to the default when a file fails the schema check;
+     blocks only, never code. A failed import preserves the current appearance and settings. Earlier theme and
+     full configuration files remain supported. User-configurable shapes and row composition are tracked in PIM-113;
    - an in-app editor, and export and import of a theme as one file (schema plus its images) through the system
      share sheet;
    - an MCP server on the local network, off by default: pairing by QR code, tokens with scopes (read only,

@@ -7,14 +7,18 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import io.github.lorddetson.piplayer.settings.configuration.ConfigurationThemes
 import io.github.lorddetson.piplayer.settings.librarytabs.LibraryPanelLayout
 import io.github.lorddetson.piplayer.settings.librarytabs.LibraryTabsSettings
+import io.github.lorddetson.piplayer.ui.customization.canRenderUiIcon
 import java.io.IOException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 
 data class Appearance(
     val theme: ThemeMode,
@@ -41,8 +45,11 @@ internal enum class ThemeUndoResult { RESTORED, STALE, WRITE_FAILED }
 internal enum class ThemeVariantSave { SAVED, SOURCE_CHANGED, INVALID_THEME, WRITE_FAILED }
 
 /** The Appearance settings in the `settings` file (docs/library.md §3.6). */
-class AppearanceSettings internal constructor(private val file: DataStore<Preferences>) {
-    constructor(context: Context) : this(SettingsFiles.settings(context))
+class AppearanceSettings internal constructor(
+    private val file: DataStore<Preferences>,
+    private val canRenderIcon: (UiIconAsset) -> Boolean = { true },
+) {
+    constructor(context: Context) : this(SettingsFiles.settings(context), ::canRenderUiIcon)
 
     val appearance: Flow<Appearance> = file.data.map(::appearanceOf).distinctUntilChanged()
 
@@ -87,6 +94,11 @@ class AppearanceSettings internal constructor(private val file: DataStore<Prefer
         )
     }
 
+    internal suspend fun canPreviewThemePackage(imported: ThemePackage): Boolean {
+        val candidate = file.data.first().toMutablePreferences()
+        return stageImportedTheme(candidate, CustomTheme(imported.name, imported.base, imported.palette), imported)
+    }
+
     internal suspend fun applyCustomTheme(
         theme: CustomTheme,
         layout: NowPlayingLayout? = null,
@@ -95,26 +107,34 @@ class AppearanceSettings internal constructor(private val file: DataStore<Prefer
         miniPlayer: MiniPlayerPanel? = null,
         navigation: BottomNavigationLayout? = null,
         canvases: UiThemeCanvases? = null,
-    ): ThemeApplyResult {
-        if (!CustomThemesSettings.isValid(theme) || canvases?.isValid == false) return ThemeApplyResult.InvalidTheme
-        return update(ThemeApplyResult.WriteFailed) { preferences ->
-            val previous = appearanceOf(preferences)
-            val importedPanel = panel ?: LibraryTabsSettings.panelOf(preferences).layout
-            val importedCanvases = canvases ?: UiCanvasSettings.layoutsOf(preferences).copy(gestures = UiGestureProfile())
-            if (ThemePackageCodec.hidesLibraryGestureReplacement(importedCanvases, importedPanel)) {
+    ): ThemeApplyResult = withContext(Dispatchers.IO) {
+        if (!CustomThemesSettings.isValid(theme) || canvases?.isValid == false) return@withContext ThemeApplyResult.InvalidTheme
+        val imported = ThemePackage(theme.name, theme.base, theme.palette, layout, panel, player, miniPlayer, navigation, canvases)
+        update(ThemeApplyResult.WriteFailed) { preferences ->
+            val previous = CustomThemesSettings.selectedTheme(preferences)?.id
+            val candidate = preferences.toMutablePreferences()
+            if (!stageImportedTheme(candidate, theme, imported)) {
                 return@update ThemeApplyResult.InvalidTheme
             }
-            if (!storeThemeWithLayout(
-                preferences, theme, layout ?: previous.nowPlayingLayout, importedCanvases,
-                panel = importedPanel,
-                player = player ?: nowPlayingPanels.stateOf(preferences).panel,
-                miniPlayer = miniPlayer ?: miniPlayerPanels.stateOf(preferences).panel,
-                navigation = navigation ?: bottomNavigationLayouts.stateOf(preferences).panel,
-            )) {
-                return@update ThemeApplyResult.InvalidTheme
-            }
-            ThemeApplyResult.Applied(ThemeApplyUndo(previous.customTheme?.id, theme.id))
+            preferences.asMap().keys.minus(candidate.asMap().keys).forEach { preferences.remove(it) }
+            preferences += candidate
+            ThemeApplyResult.Applied(ThemeApplyUndo(previous, theme.id))
         }
+    }
+
+    private fun stageImportedTheme(candidate: MutablePreferences, theme: CustomTheme, imported: ThemePackage): Boolean {
+        val previous = appearanceOf(candidate)
+        val canvases = imported.canvases ?: UiCanvasSettings.layoutsOf(candidate).copy(gestures = UiGestureProfile())
+        if (!storeThemeWithLayout(
+                candidate, theme, imported.layout ?: previous.nowPlayingLayout, canvases,
+                panel = imported.panel ?: LibraryTabsSettings.panelOf(candidate).layout,
+                player = imported.player ?: nowPlayingPanels.stateOf(candidate).panel,
+                miniPlayer = imported.miniPlayer ?: miniPlayerPanels.stateOf(candidate).panel,
+                navigation = imported.navigation ?: bottomNavigationLayouts.stateOf(candidate).panel,
+            )
+        ) return false
+        return ConfigurationThemes.isValid(candidate, theme.id, allowDormantLibraryGestures = true) &&
+            canvases.panels.values.asSequence().iconAssets().distinct().all(canRenderIcon)
     }
 
     /** Saves a palette and font as a separate theme with the active source's effective layout. */

@@ -9,9 +9,14 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import io.github.lorddetson.piplayer.settings.AppLanguage
 import io.github.lorddetson.piplayer.settings.AppLanguageChange
 import io.github.lorddetson.piplayer.settings.AppLanguageSettings
+import io.github.lorddetson.piplayer.settings.AppearanceSettings
 import io.github.lorddetson.piplayer.settings.LibrarySettings
 import io.github.lorddetson.piplayer.settings.SettingsFiles
+import io.github.lorddetson.piplayer.settings.UiCanvasSettings
+import io.github.lorddetson.piplayer.settings.UiIconAsset
+import io.github.lorddetson.piplayer.settings.iconAssets
 import io.github.lorddetson.piplayer.settings.librarytabs.CustomTabsSettings
+import io.github.lorddetson.piplayer.ui.customization.canRenderUiIcon
 import io.github.lorddetson.piplayer.ui.player.TimerChoiceStore
 import java.io.IOException
 import java.io.InputStream
@@ -75,12 +80,14 @@ internal class ConfigurationStore(
     private val locale: ConfigurationLocale,
     private val installation: () -> String?,
     private val mutations: Mutex = Mutex(),
+    private val canRenderIcon: (UiIconAsset) -> Boolean = { true },
 ) {
     constructor(context: Context) : this(
         SettingsFiles.settings(context),
         AppLanguageSettings.transactionLocale(context.applicationContext),
         { configurationInstallation(context.applicationContext) },
         AppLanguageSettings.mutations,
+        ::canRenderUiIcon,
     )
 
     suspend fun export(): ByteArray = io {
@@ -115,6 +122,8 @@ internal class ConfigurationStore(
             changes += mergeCustomTabs(patch.library, before, after) ?: return@io ConfigurationPreviewResult.Invalid
             val themes = if (patch.appearance != AppearancePatch()) {
                 if (!ConfigurationThemes.apply(patch.appearance, after)) return@io ConfigurationPreviewResult.Invalid
+                val icons = patch.appearance.importedIcons() + newlySelectedThemeIcons(before, after)
+                if (!icons.distinct().all(canRenderIcon)) return@io ConfigurationPreviewResult.Invalid
                 changes += appearanceChanges(before, after)
                 ConfigurationThemeDependencies.between(before, after)
             } else null
@@ -249,6 +258,9 @@ internal class ConfigurationStore(
         if (!valid) {
             throw WriteAborted(ConfigurationWriteResult.Invalid)
         }
+        if (!undo && !newlySelectedThemeIcons(current, next).distinct().all(canRenderIcon)) {
+            throw WriteAborted(ConfigurationWriteResult.Invalid)
+        }
         return next
     }
 
@@ -295,6 +307,17 @@ internal class ConfigurationStore(
     private companion object {
         val JOURNAL = stringPreferencesKey("configuration_locale_journal")
     }
+}
+
+private fun AppearancePatch.importedIcons(): Sequence<UiIconAsset> =
+    (builtInOverrides.values.asSequence() + savedThemes.values.asSequence().map(SavedThemePatch::layout))
+        .flatMap { it.canvases.values.asSequence().mapNotNull { entry -> entry.value } }
+        .iconAssets()
+
+private fun newlySelectedThemeIcons(before: Preferences, after: Preferences): Sequence<UiIconAsset> {
+    val selected = AppearanceSettings.panelThemeId(after)
+    if (selected == AppearanceSettings.panelThemeId(before)) return emptySequence()
+    return UiCanvasSettings.savedLayouts(after, selected).panels.values.asSequence().iconAssets()
 }
 
 private fun appearanceChanges(before: Preferences, after: Preferences): List<ConfigurationChange> {

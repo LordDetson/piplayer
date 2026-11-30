@@ -46,7 +46,12 @@ private val globalClicks = navigationIds + setOf(
 private val nowClicks = NowPlayingElement.entries.filter { it.initialRow != NowPlayingRow.CONTENT }
     .map(NowPlayingElement::canvasId) + listOf(TrackField.ARTIST.nowPlayingId, TrackField.ALBUM.nowPlayingId)
 
-private data class SurfaceComponents(val catalog: Set<String>, val native: Set<String>, val clicks: Set<String> = emptySet())
+private data class SurfaceComponents(
+    val catalog: Set<String>,
+    val native: Set<String>,
+    val clicks: Set<String> = emptySet(),
+    val contexts: Set<String> = emptySet(),
+)
 
 /** Checks the same stock and placed component spaces used by the panel editor after inheritance and workspace masking. */
 internal fun validateConfigurationLayout(
@@ -55,6 +60,7 @@ internal fun validateConfigurationLayout(
     player: NowPlayingPanel,
     miniPlayer: MiniPlayerPanel,
     navigation: BottomNavigationLayout,
+    allowDormantLibraryGestures: Boolean,
 ): Boolean {
     if (!canvases.isValid) return false
 
@@ -65,8 +71,11 @@ internal fun validateConfigurationLayout(
                 val libraryTabIds = library.tabs.order.mapTo(mutableSetOf()) { "tab:$it" }
                 val tabs = library.tabs.visible.map { "tab:$it" }
                 val buttons = library.buttons.visible.map { "library:$it" }
-                SurfaceComponents(libraryTabIds + libraryButtonIds + "library:title", (tabs + buttons).toSet() + "library:title",
-                    libraryTabIds + libraryButtonIds)
+                val controls = libraryTabIds + libraryButtonIds
+                SurfaceComponents(
+                    controls + "library:title", (tabs + buttons).toSet() + "library:title",
+                    clicks = controls, contexts = controls,
+                )
             }
             UiSurface.NOW_PLAYING -> SurfaceComponents(
                 nowPlayingIds + nowTrackIds + nowAudioIds,
@@ -77,17 +86,20 @@ internal fun validateConfigurationLayout(
                         else -> setOf(it.canvasId)
                     }
                 }.toSet(),
-                nowClicks.toSet(),
+                clicks = nowClicks.toSet(),
+                contexts = nowPlayingIds,
             )
             UiSurface.MINI_PLAYER -> SurfaceComponents(
                 miniIds + miniTrackIds,
                 (miniPlayer.visible + listOf(MiniPlayerElement.PROGRESS).filterNot(miniPlayer.hidden::contains)).flatMap {
                     if (it == MiniPlayerElement.TRACK_INFO) miniTrackIds + "mini:${it.id}" else setOf("mini:${it.id}")
                 }.toSet(),
-                miniTrackIds + setOf("mini:cover", "mini:track_info", "mini:play_pause"),
+                clicks = miniTrackIds + setOf("mini:cover", "mini:track_info", "mini:play_pause"),
+                contexts = miniIds,
             )
             UiSurface.BOTTOM_NAVIGATION -> SurfaceComponents(
-                navigationIds, navigation.visible.mapTo(mutableSetOf()) { "nav:${it.id}" }, navigationIds,
+                navigationIds, navigation.visible.mapTo(mutableSetOf()) { "nav:${it.id}" },
+                clicks = navigationIds, contexts = navigationIds,
             )
             UiSurface.LIBRARY_WORKSPACE -> SurfaceComponents(workspaceBlocks, workspaceBlocks)
         }
@@ -108,7 +120,8 @@ internal fun validateConfigurationLayout(
             val placed = mounted.filter { it.startsWith("tab:") }.map { it.removePrefix("tab:") }
             library.tabs.absoluteFooterTabs(placed).map { "tab:$it" }
         } else emptyList()
-        val visible = (mounted + footerTabs).filterTo(mutableSetOf()) { id ->
+        val panelComponents = mounted + footerTabs
+        val visible = panelComponents.filterTo(mutableSetOf()) { id ->
             when (surface) {
                 UiSurface.LIBRARY -> id !in source.catalog || workspaceSlotFor(id) in workspace
                 UiSurface.MINI_PLAYER -> "workspace:mini_player" in workspace
@@ -117,17 +130,25 @@ internal fun validateConfigurationLayout(
             }
         }
         val clicks = source.clicks + globalClicks
+        // Native labels do not open a context menu, while floating controls do unless they preserve child gestures.
+        val contexts = source.contexts + (layout?.items.orEmpty().map(UiCanvasItem::id) - workspaceBlocks)
         // Keep saved gestures on optional footer tabs even when the current layout does not show them.
         val dormantFooter = stockTabComponents.takeIf { absoluteLibrary && mounted.none(it::contains) }.orEmpty()
         val inactiveFooter = dormantFooter - visible
         val stock = clicks.map { component ->
             stockGesture(component, UiBuiltInGesture.TAP, UiGestureAction(UiGestureActionId.STOCK_CLICK, targetId = component))
-        } + known.map { component ->
+        } + contexts.map { component ->
             stockGesture(component, UiBuiltInGesture.LONG_PRESS, UiGestureAction(UiGestureActionId.CONTEXT_MENU, targetId = component))
         } + if (surface == UiSurface.NOW_PLAYING) listOf(previousCoverGesture, nextCoverGesture, queueCoverGesture) else emptyList()
         val activeStock = stock.filterNot { binding -> binding.slot.target.members.any(inactiveFooter::contains) }
         val environment = UiGestureEnvironment(visible, layout?.groups.orEmpty(), activeStock)
-        val references = environment.copy(components = visible + hiddenCustomTabs + dormantFooter)
+        // A hidden whole panel keeps its optional gestures. Standalone packages also historically kept these on masked library strips.
+        val referenceComponents = when (surface) {
+            UiSurface.MINI_PLAYER, UiSurface.BOTTOM_NAVIGATION -> panelComponents
+            UiSurface.LIBRARY -> if (allowDormantLibraryGestures) panelComponents else visible
+            else -> visible
+        }
+        val references = environment.copy(components = referenceComponents + hiddenCustomTabs + dormantFooter)
         if (profile.unbound.any { !known.containsAll(it.target.members) }) return false
         if (profile.bindings.any { binding ->
                 val target = binding.action.targetId

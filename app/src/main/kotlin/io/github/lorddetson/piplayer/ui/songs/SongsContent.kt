@@ -27,7 +27,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -65,6 +64,7 @@ import io.github.lorddetson.piplayer.covers.CoverRequest
 import io.github.lorddetson.piplayer.ui.covers.CoverActions
 import io.github.lorddetson.piplayer.ui.covers.LibraryCover
 import androidx.compose.foundation.shape.RoundedCornerShape
+import io.github.lorddetson.piplayer.ui.library.LibraryListRow
 import io.github.lorddetson.piplayer.ui.selection.RowSelection
 import io.github.lorddetson.piplayer.ui.selection.SelectionCheck
 import io.github.lorddetson.piplayer.ui.selection.selectableRow
@@ -396,17 +396,11 @@ internal fun PermissionCard(
 private fun SongRow(song: Song, playing: Boolean, menu: SongMenu?, row: RowSelection?, onClick: () -> Unit) {
     val artist = song.artist ?: stringResource(R.string.songs_unknown_artist)
     val playingText = stringResource(R.string.song_playing)
-    ListItem(
-        headlineContent = {
-            Text(
-                song.title,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                color = if (playing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                fontWeight = if (playing) FontWeight.Bold else null,
-            )
-        },
-        supportingContent = {
+    LibraryListRow(
+        title = song.title,
+        titleColor = if (playing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+        titleFontWeight = if (playing) FontWeight.Bold else null,
+        details = { detailsModifier ->
             // In Songs missing information, the song's reasons that the chips choose, and the Skip mark (docs/library.md §17.1).
             val reasons = if (song.reasons == null || song.reasons == 0) {
                 null
@@ -415,22 +409,20 @@ private fun SongRow(song: Song, playing: Boolean, menu: SongMenu?, row: RowSelec
                 missingInfoLine(song.reasons, song.skipped, labels::getValue, stringResource(R.string.reason_skipped))
             }
             if (reasons == null) {
-                Text("$artist · ${formatDuration(song.durationMs)}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("$artist · ${formatDuration(song.durationMs)}", modifier = detailsModifier, maxLines = 1, overflow = TextOverflow.Ellipsis)
             } else {
-                Column {
+                Column(detailsModifier) {
                     Text("$artist · ${formatDuration(song.durationMs)}", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(reasons, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
                 }
             }
         },
-        leadingContent = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                SelectionCheck(row)
-                LibraryCover(CoverRequest.Track(song.id), song.album, size = 48.dp, shape = RoundedCornerShape(6.dp))
-            }
+        leadingControl = { SelectionCheck(row) },
+        artwork = {
+            LibraryCover(CoverRequest.Track(song.id), song.album, size = 48.dp, shape = RoundedCornerShape(6.dp))
         },
         // While selecting the menu gives way to the selection's (docs/library.md §20.2, 3).
-        trailingContent = menu?.takeUnless { row?.selecting == true }?.let { { SongMenuButton(song, it) } },
+        actions = menu?.takeUnless { row?.selecting == true }?.let { { SongMenuButton(song, it) } },
         modifier = Modifier
             .selectableRow(row, stringResource(R.string.songs_play), onClick)
             .semantics { if (playing && row?.selecting != true) stateDescription = playingText },

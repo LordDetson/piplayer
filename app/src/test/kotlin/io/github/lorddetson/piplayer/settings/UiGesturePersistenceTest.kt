@@ -146,13 +146,21 @@ class UiGesturePersistenceTest {
         val file = MemoryDataStore()
         val settings = UiCanvasSettings(file)
         val appearance = AppearanceSettings(file)
-        val layout = UiCanvasLayout(listOf(UiCanvasItem("player:cover", UiCanvasBounds(0, 0, 500, 500))))
-        assertThat(settings.saveGestures(ThemeMode.SYSTEM.stored, surface, layout, replacement, environment)).isTrue()
+        val coverId = "now:cover"
+        val cover = UiGestureTarget.component(coverId)
+        val layout = UiCanvasLayout(listOf(UiCanvasItem(coverId, UiCanvasBounds(0, 0, 500, 500))))
+        val contextSlot = menuSlot.copy(target = cover)
+        val contextAction = openMenu.copy(targetId = coverId)
+        val bound = UiGestureBinding(gestureSlot.copy(target = cover), contextAction,
+            listOf(UiGestureMotionPreset.CARDS.timeline(cover)))
+        val profile = onlyPresets.editSurface(surface, UiSurfaceGestures().unbind(contextSlot).assign(bound))
+        val actualEnvironment = UiGestureEnvironment(setOf(coverId), emptyList(), listOf(UiGestureBinding(contextSlot, contextAction)))
+        assertThat(settings.saveGestures(ThemeMode.SYSTEM.stored, surface, layout, profile, actualEnvironment)).isTrue()
         val imported = CustomTheme(name = "Legacy theme", base = ThemeMode.DARK)
         val applied = appearance.applyCustomTheme(imported) as ThemeApplyResult.Applied
         assertThat(settings.state.first().layouts).isEqualTo(UiThemeCanvases(mapOf(surface to layout)))
         assertThat(appearance.undoCustomTheme(applied.undo)).isEqualTo(ThemeUndoResult.RESTORED)
-        assertThat(settings.state.first().layouts).isEqualTo(UiThemeCanvases(mapOf(surface to layout), replacement))
+        assertThat(settings.state.first().layouts).isEqualTo(UiThemeCanvases(mapOf(surface to layout), profile))
     }
 
     @Test

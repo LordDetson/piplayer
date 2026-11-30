@@ -245,7 +245,10 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     internal fun openThemePackage(uri: Uri) = workWithThemePackage {
         val result = withContext(Dispatchers.IO) {
             try {
-                themeDocuments.openInputStream(uri)?.use(ThemePackageCodec::decode) ?: ThemePackageRead.Unreadable
+                val decoded = themeDocuments.openInputStream(uri)?.use(ThemePackageCodec::decode) ?: ThemePackageRead.Unreadable
+                if (decoded is ThemePackageRead.Loaded && !appearance.canPreviewThemePackage(decoded.theme)) {
+                    ThemePackageRead.Invalid
+                } else decoded
             } catch (_: IOException) {
                 ThemePackageRead.Unreadable
             } catch (_: SecurityException) {

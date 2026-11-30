@@ -13,12 +13,14 @@ import io.github.lorddetson.piplayer.settings.CustomThemesSettings
 import io.github.lorddetson.piplayer.settings.HiddenFiles
 import io.github.lorddetson.piplayer.settings.MemoryDataStore
 import io.github.lorddetson.piplayer.settings.NowPlayingLayout
-import io.github.lorddetson.piplayer.settings.ThemeApplyResult
 import io.github.lorddetson.piplayer.settings.ThemeMode
 import io.github.lorddetson.piplayer.settings.UiCanvasBounds
 import io.github.lorddetson.piplayer.settings.UiCanvasItem
 import io.github.lorddetson.piplayer.settings.UiCanvasLayout
 import io.github.lorddetson.piplayer.settings.UiCanvasSettings
+import io.github.lorddetson.piplayer.settings.UiControlStyle
+import io.github.lorddetson.piplayer.settings.UiIconAsset
+import io.github.lorddetson.piplayer.settings.UiIconFormat
 import io.github.lorddetson.piplayer.settings.UiSurface
 import io.github.lorddetson.piplayer.settings.UiThemeCanvases
 import java.io.IOException
@@ -296,12 +298,32 @@ class ConfigurationStoreTest {
         assertThat(locale.raw).isEqualTo("en-GB,fr-CA")
     }
 
+    @Test
+    fun `a partial appearance patch leaves omitted legacy icon data alone`() = runBlocking<Unit> {
+        val key = ThemeMode.SYSTEM.stored
+        val item = UiCanvasItem("now:play_pause", UiCanvasBounds(0, 0, 100, 100),
+            style = UiControlStyle(icon = UiIconAsset(UiIconFormat.PNG, "old fallback")))
+        val canvases = UiThemeCanvases(mapOf(UiSurface.NOW_PLAYING to UiCanvasLayout(listOf(item))))
+        file.edit { UiCanvasSettings.store(it, key, canvases) }
+        val scopedStore = ConfigurationStore(file, locale, { "installation" }, canRenderIcon = { false })
+        val patch = """{"version":1,"appearance":{"builtInOverrides":{"system":{"presentation":"expanded"}}}}"""
+
+        val before = file.data.first()
+        val preview = scopedStore.preview(patch.byteInputStream()) as ConfigurationPreviewResult.Ready
+        assertThat(file.data.first()).isEqualTo(before)
+        assertThat(scopedStore.apply(preview.preview)).isInstanceOf(ConfigurationWriteResult.Applied::class.java)
+        assertThat(file.data.first()[UiCanvasSettings.key(key)]).isEqualTo(before[UiCanvasSettings.key(key)])
+        assertThat(file.data.first()[AppearanceSettings.themeLayoutKey(key)]).isEqualTo("expanded")
+    }
+
     private suspend fun installLegacyTheme(): String {
         val theme = CustomTheme("Legacy")
         val futureControl = UiCanvasItem("now:future_control", UiCanvasBounds(0, 0, 100, 100))
         val canvases = UiThemeCanvases(panels = mapOf(UiSurface.NOW_PLAYING to UiCanvasLayout(listOf(futureControl))))
-        assertThat(AppearanceSettings(file).applyCustomTheme(theme, canvases = canvases))
-            .isInstanceOf(ThemeApplyResult.Applied::class.java)
+        file.edit {
+            CustomThemesSettings.storeTheme(it, theme, select = true)
+            UiCanvasSettings.store(it, theme.id, canvases)
+        }
         return theme.id
     }
 

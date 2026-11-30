@@ -6,13 +6,19 @@ tracked by PIM-91 and PIM-92.
 ## Configuration as Code
 
 App settings, themes, layouts and gestures use declarative configuration. Portable configuration uses readable,
-versioned JSON with stable identifiers. Exports should produce predictable diffs in Git. Validate an import against
-its schema and the effective layout before applying it as one change.
+versioned JSON with stable identifiers. Exports should produce predictable diffs in Git. PiPlayer reads every
+previously released version of the full configuration and the standalone theme package. Stable identifiers and
+the meaning of values and omissions are part of the format. A format change requires a version and a migration.
+Keep fixtures from earlier versions and verify their behavior on both fresh and configured installations.
 
-The theme package already carries palettes and layouts. Version 10 adds saved gesture assignments, recorded paths
-and animation keyframes (PIM-111). The app's editor remains the ordinary way to change those values.
-PIM-112 tracks a portable configuration file for general app settings, including a preview and tests for migration
-and application on a clean install.
+Validate the file and the effective settings before preview and again before applying the import as one change.
+If reading, validation or application fails, preserve the active appearance and settings. The importer reports
+the failure. Undo is available after a successful application.
+
+The standalone theme package carries palettes and layouts. Version 10 adds saved gesture assignments, recorded
+paths and animation keyframes (PIM-111). The app's editor remains the ordinary way to change those values.
+The full configuration adds general app settings (PIM-112). PIM-71 accepts these existing formats. Theme shapes
+and user-defined composition of library rows are tracked separately in PIM-113.
 
 ### Portable configuration
 
@@ -87,9 +93,14 @@ target's mode. PiPlayer still reads versions 1 and 2. Expanded branches are scre
 ## Rendering model
 
 PiPlayer renders its own Compose components. The appearance model selects app-defined component identifiers, their
-order and their presentation. Now Playing, its buttons and library rows use the same approach. Renderers keep the
-existing playback and navigation callbacks. Playback, settings and file operations keep their existing permission
-checks.
+order and their presentation. This model covers Now Playing, the mini player, bottom navigation and the library
+workspace. Renderers keep the existing playback and navigation callbacks. Playback, settings and file operations
+keep their existing permission checks.
+
+Song, collection, genre and playlist entry rows use a shared renderer with fixed, identified roles for artwork,
+title, details and actions. Each row supplies the roles it uses. Selection and reordering controls are separate
+from artwork, and the row action and its menu have independent touch and accessibility targets. The library uses
+track and collection keys for row instances and stable list identifiers for its saved sort and list or grid modes.
 
 System, Light and Dark follow system dynamic colors where available. The fixed palettes have previews in Appearance.
 An existing theme selection keeps its stored identifier. Each theme keeps its own Now Playing presentation choice.
@@ -187,9 +198,9 @@ package** opens the system save dialog, and **Import theme package** opens the s
 including files downloaded from the forum. The versioned JSON contains the theme model and supported, size-limited
 inline icons. The model refers to app-defined components and bundled assets by known identifiers. The standalone
 theme package carries no separate attachments or font selections. Font selections are part of full configuration
-export. Validate all entries and the model before preview or import,
-preserve the current appearance on rejection, and keep the previous appearance for undo after applying a package.
-A saved theme that can no longer be rendered falls back to the standard presentation.
+export. The importer validates the package and the resulting model. A rejected package leaves the active theme,
+layouts and other preferences intact. Applying a package retains the previous appearance for undo. At render time,
+an already saved theme that can no longer be displayed uses the standard presentation.
 
 A shared data package carries declarative settings and assets. The forum build's executable plugins are tracked
 by PIM-101. Their format and permissions are decided independently.

@@ -47,7 +47,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryScrollableTabRow
@@ -741,18 +740,12 @@ internal fun genreName(genre: GenreGroup): String = if (genre.unknown) stringRes
 @Composable
 private fun GenreRow(genre: GenreGroup, host: LibraryHost) {
     val name = genreName(genre)
-    ListItem(
-        headlineContent = {
-            Text(
-                name,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                fontStyle = if (genre.unknown) FontStyle.Italic else null,
-            )
-        },
-        supportingContent = { Text(pluralStringResource(R.plurals.songs_count, genre.songs, genre.songs)) },
-        leadingContent = { Icon(painterResource(R.drawable.ic_genre), contentDescription = null) },
-        trailingContent = { QueueMenuButton(stringResource(R.string.song_menu, name), queue(host, QueueTarget.Genre(genre.key))) },
+    LibraryListRow(
+        title = name,
+        titleFontStyle = if (genre.unknown) FontStyle.Italic else null,
+        details = { Text(pluralStringResource(R.plurals.songs_count, genre.songs, genre.songs), modifier = it) },
+        artwork = { Icon(painterResource(R.drawable.ic_genre), contentDescription = null) },
+        actions = { QueueMenuButton(stringResource(R.string.song_menu, name), queue(host, QueueTarget.Genre(genre.key))) },
         modifier = Modifier
             .clickable(onClickLabel = stringResource(R.string.open_genre), role = Role.Button) { host.openGenre(genre.key) }
             .testTag(GenreTags.ROW),
@@ -973,7 +966,7 @@ private fun LazyListScope.artistItems(artists: List<ArtistGroup>, host: LibraryH
         val counts = pluralStringResource(R.plurals.albums_count, artist.albums, artist.albums) + " · " +
             pluralStringResource(R.plurals.songs_count, artist.songs, artist.songs)
         val target = QueueTarget.Artist(artist.key)
-        GroupRow(artist.name, counts, stringResource(R.string.open_artist), queue(host, target), row = selection?.row(target), leading = {
+        GroupRow(artist.name, counts, stringResource(R.string.open_artist), queue(host, target), row = selection?.row(target), artwork = {
             LibraryCover(CoverRequest.Artist(artist.key), null, size = 48.dp, shape = CircleShape) { modifier ->
                 Box(modifier, contentAlignment = Alignment.Center) { Icon(painterResource(R.drawable.ic_artist), contentDescription = null) }
             }
@@ -987,7 +980,7 @@ private fun LazyListScope.artistItems(artists: List<ArtistGroup>, host: LibraryH
 internal fun AlbumRow(album: AlbumGroup, host: LibraryHost) {
     val credit = creditText(album.credit)
     val details = listOfNotNull(credit, album.year?.toString(), pluralStringResource(R.plurals.songs_count, album.songs, album.songs))
-    GroupRow(album.title, details.joinToString(" · "), stringResource(R.string.open_album), albumMenu(host, album.key), leading = {
+    GroupRow(album.title, details.joinToString(" · "), stringResource(R.string.open_album), albumMenu(host, album.key), artwork = {
         LibraryCover(CoverRequest.Album(album.key), album.title, size = 48.dp, shape = RoundedCornerShape(6.dp))
     }) {
         host.openAlbum(album.key)
@@ -1099,14 +1092,15 @@ private fun GroupRow(
     clickLabel: String,
     menu: QueueMenu? = null,
     row: RowSelection? = null,
-    leading: @Composable () -> Unit,
+    artwork: @Composable () -> Unit,
     onClick: () -> Unit,
 ) {
-    ListItem(
-        headlineContent = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        supportingContent = details?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
-        leadingContent = { Row(verticalAlignment = Alignment.CenterVertically) { SelectionCheck(row); leading() } },
-        trailingContent = menu?.takeUnless { row?.selecting == true }?.let { { QueueMenuButton(stringResource(R.string.song_menu, title), it) } },
+    LibraryListRow(
+        title = title,
+        details = details?.let { text -> { Text(text, modifier = it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
+        leadingControl = { SelectionCheck(row) },
+        artwork = artwork,
+        actions = menu?.takeUnless { row?.selecting == true }?.let { { QueueMenuButton(stringResource(R.string.song_menu, title), it) } },
         modifier = Modifier.selectableRow(row, clickLabel, onClick),
     )
 }
@@ -1174,7 +1168,7 @@ internal fun FolderContent(
         if (grid) CollectionTile(name, details, R.drawable.ic_folder, openLabel, open, row = selected) {
             QueueMenuButton(stringResource(R.string.song_menu, name), menu)
         } else GroupRow(name, details, openLabel, menu, row = selected,
-            leading = { Icon(painterResource(R.drawable.ic_folder), contentDescription = null) }, onClick = open)
+            artwork = { Icon(painterResource(R.drawable.ic_folder), contentDescription = null) }, onClick = open)
     }
     val folderItems: LazyListScope.() -> Unit = {
         val branches = page.branches

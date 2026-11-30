@@ -117,7 +117,7 @@ internal object ConfigurationThemes {
         }
     }
 
-    fun isValid(preferences: Preferences, themeId: String): Boolean {
+    fun isValid(preferences: Preferences, themeId: String, allowDormantLibraryGestures: Boolean = false): Boolean {
         val canvases = UiCanvasSettings.validatedLayouts(preferences, themeId) ?: return false
         val tabIds = CustomTabsSettings.definitionsOf(preferences).keys
         val storedTabs = LibraryTabsSettings.savedPanelDocument(preferences, themeId)?.referencedCustomTabIds().orEmpty()
@@ -128,6 +128,7 @@ internal object ConfigurationThemes {
             player = nowPlayingPanels.panelOf(preferences, themeId),
             miniPlayer = miniPlayerPanels.panelOf(preferences, themeId),
             navigation = bottomNavigationLayouts.panelOf(preferences, themeId),
+            allowDormantLibraryGestures = allowDormantLibraryGestures,
         )
     }
 

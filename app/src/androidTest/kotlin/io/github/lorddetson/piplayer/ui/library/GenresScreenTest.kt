@@ -184,6 +184,8 @@ class GenresScreenTest {
     @Test
     fun aGenreRowAddsTheGenresSongs() {
         tab(R.string.tab_genres)
+        waitFor(hasText("Jazz") and inList)
+        compose.assertLibraryListRowSlots(LibraryTags.LIST, "Jazz", text(R.string.song_menu, "Jazz"))
         tap(hasContentDescription(text(R.string.song_menu, "Jazz")))
         tap(hasText(text(R.string.add_to_queue)))
         val controller = connectController()

@@ -16,7 +16,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
@@ -62,6 +61,7 @@ import io.github.lorddetson.piplayer.library.playlists.PlaylistItem
 import io.github.lorddetson.piplayer.library.songs.SongList
 import io.github.lorddetson.piplayer.ui.formatDuration
 import io.github.lorddetson.piplayer.ui.library.LibraryHost
+import io.github.lorddetson.piplayer.ui.library.LibraryListRow
 import io.github.lorddetson.piplayer.ui.player.MiniPlayer
 import io.github.lorddetson.piplayer.library.songs.Song
 import io.github.lorddetson.piplayer.ui.songs.PermissionCard
@@ -343,22 +343,16 @@ private fun EntryRow(
     val playingText = stringResource(R.string.song_playing)
     val moveUp = stringResource(R.string.queue_move_up)
     val moveDown = stringResource(R.string.queue_move_down)
-    ListItem(
-        headlineContent = {
-            Text(
-                title,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                color = when {
-                    playing -> MaterialTheme.colorScheme.primary
-                    item.available -> MaterialTheme.colorScheme.onSurface
-                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                fontWeight = if (playing) FontWeight.Bold else null,
-            )
+    LibraryListRow(
+        title = title,
+        titleColor = when {
+            playing -> MaterialTheme.colorScheme.primary
+            item.available -> MaterialTheme.colorScheme.onSurface
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
         },
-        supportingContent = { Text(details, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        leadingContent = {
+        titleFontWeight = if (playing) FontWeight.Bold else null,
+        details = { Text(details, modifier = it, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        leadingControl = {
             if (row.selecting) {
                 // Rows do not move while selected (docs/library.md §20.2, 3).
                 SelectionCheck(row)
@@ -367,9 +361,8 @@ private fun EntryRow(
                 Icon(painterResource(R.drawable.ic_drag_handle), contentDescription = null, modifier = handle.minimumInteractiveComponentSize())
             }
         },
-        trailingContent = if (row.selecting) null else ({ EntryMenu(title, item.song, menu, onMoveUp, onMoveDown, onRemove) }),
-        tonalElevation = if (dragging) 4.dp else 0.dp,
-        shadowElevation = if (dragging) 4.dp else 0.dp,
+        actions = if (row.selecting) null else ({ EntryMenu(title, item.song, menu, onMoveUp, onMoveDown, onRemove) }),
+        elevation = if (dragging) 4.dp else 0.dp,
         modifier = Modifier
             .testTag(PlaylistTags.ROW)
             .selectableRow(

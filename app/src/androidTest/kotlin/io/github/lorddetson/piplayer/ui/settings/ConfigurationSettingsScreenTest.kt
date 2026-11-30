@@ -244,6 +244,31 @@ class ConfigurationSettingsScreenTest {
     }
 
     @Test
+    fun anUnreadablePngRejectsTheWholeConfigurationBeforePreview() {
+        val before = runBlocking { settings.data.first() }
+        val locale = AppLanguageSettings.transactionLocale(context)
+        val originalLanguage = locale.read()
+        val chosen = if (locale.selected(originalLanguage) == AppLanguage.RUSSIAN) "en" else "ru"
+        document.writeText(
+            """{"version":1,"language":"$chosen","library":{"showSystemSounds":true},"appearance":{
+                "builtInOverrides":{"dark":{"canvases":{"now_playing":{"items":[
+                {"id":"now:play_pause","bounds":{"x":0,"y":0,"width":100,"height":100},
+                "style":{"icon":{"format":"PNG","payload":"not base64"}}}
+            ]}}}}}}""",
+        )
+
+        click("configuration_import")
+        compose.waitUntilAtLeastOneExists(hasTestTag("configuration_preview") or hasTestTag("configuration_error"), 5_000)
+        assertThat(runBlocking { settings.data.first() }).isEqualTo(before)
+        assertThat(locale.read()).isEqualTo(originalLanguage)
+        compose.onNodeWithTag("configuration_preview").assertDoesNotExist()
+        compose.onNodeWithTag("configuration_apply").assertDoesNotExist()
+        compose.onNodeWithTag("configuration_undo").assertDoesNotExist()
+        compose.onNode(hasTestTag("configuration_error") and hasText(compose.activity.getString(R.string.configuration_invalid)))
+            .assertExists()
+    }
+
+    @Test
     fun stalePreviewAndUnavailableDocumentsAreReportedWithoutWrites() {
         document.writeText("""{"version":1,"library":{"showSystemSounds":true}}""")
         click("configuration_import")
@@ -287,9 +312,10 @@ class ConfigurationSettingsScreenTest {
         val theme = ThemeMode.DARK
         val key = UiCanvasSettings.key(theme.stored)
         val original = runBlocking { settings.data.first()[key] }
-        val prefix = "A".repeat(250)
-        val cover = canvasItem("now:cover", prefix + "OLD!", UiControlMotion.PRESS)
-        val updated = canvasItem("now:cover", prefix + "NEW!", UiControlMotion.BOUNCE)
+        fun svg(suffix: String) = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1">
+            <rect width="1" height="1"/><!-- ${"A".repeat(250)}$suffix --></svg>"""
+        val cover = canvasItem("now:cover", svg("OLD!"), UiControlMotion.PRESS, UiIconFormat.SVG)
+        val updated = canvasItem("now:cover", svg("NEW!"), UiControlMotion.BOUNCE, UiIconFormat.SVG)
         try {
             runBlocking {
                 SettingsFiles.edit(settings) {
@@ -433,10 +459,15 @@ class ConfigurationSettingsScreenTest {
         override val viewModelStore = ViewModelStore()
     }
 
-    private fun canvasItem(id: String, payload: String, motion: UiControlMotion = UiControlMotion.NONE) = UiCanvasItem(
+    private fun canvasItem(
+        id: String,
+        payload: String,
+        motion: UiControlMotion = UiControlMotion.NONE,
+        iconFormat: UiIconFormat = UiIconFormat.PNG,
+    ) = UiCanvasItem(
         id,
         UiCanvasBounds(0, 0, 100, 100),
-        style = UiControlStyle(icon = UiIconAsset(UiIconFormat.PNG, payload), motion = motion),
+        style = UiControlStyle(icon = UiIconAsset(iconFormat, payload), motion = motion),
     )
 
     private fun showSystemSounds() = library.readHiddenFiles().showSystemSounds

@@ -38,6 +38,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.lorddetson.piplayer.R
 import io.github.lorddetson.piplayer.TestFiles
+import io.github.lorddetson.piplayer.settings.AppLanguageSettings
 import io.github.lorddetson.piplayer.settings.AppearanceSettings
 import io.github.lorddetson.piplayer.settings.BottomDestination
 import io.github.lorddetson.piplayer.settings.bottomNavigationLayouts
@@ -53,6 +54,10 @@ import io.github.lorddetson.piplayer.settings.nowPlayingPanels
 import io.github.lorddetson.piplayer.settings.ThemeMode
 import io.github.lorddetson.piplayer.settings.ThemePackageCodec
 import io.github.lorddetson.piplayer.settings.ThemePackageRead
+import io.github.lorddetson.piplayer.settings.UiCanvasSettings
+import io.github.lorddetson.piplayer.settings.UiIconAsset
+import io.github.lorddetson.piplayer.settings.UiIconFormat
+import io.github.lorddetson.piplayer.settings.UiSurface
 import io.github.lorddetson.piplayer.settings.librarytabs.LibraryTabsSettings
 import io.github.lorddetson.piplayer.ui.theme.PiPlayerTheme
 import java.io.File
@@ -210,6 +215,75 @@ class ThemePackageScreenTest {
         await("theme_package_error")
         assertThat(settings.read().theme).isEqualTo(ThemeMode.SYSTEM)
         assertThat(settings.read().customTheme).isNull()
+    }
+
+    @Test
+    fun aThemeWithAnUnknownCanvasControlIsRejectedBeforePreview() {
+        assertInvalidPackageDoesNotChangeSettings(
+            """{"version":6,"name":"Broken canvas","base":"graphite","canvases":{"panels":{"NOW_PLAYING":{"items":[
+                {"id":"now:missing","bounds":{"x":0,"y":0,"width":100,"height":100}}
+            ]}}}}""",
+        )
+    }
+
+    @Test
+    fun aThemeWithAnUnreadablePngIsRejectedBeforePreview() {
+        assertInvalidPackageDoesNotChangeSettings(
+            """{"version":6,"name":"Broken icon","base":"graphite","canvases":{"panels":{"NOW_PLAYING":{"items":[
+                {"id":"now:play_pause","bounds":{"x":0,"y":0,"width":100,"height":100},
+                "style":{"icon":{"format":"PNG","payload":"not base64"}}}
+            ]}}}}""",
+        )
+    }
+
+    @Test
+    fun aLegacyThemeWithAValidPngCanBeReviewedAndSaved() {
+        val png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNQjl//HwAECwIxGQ+COAAAAABJRU5ErkJggg=="
+        val before = runBlocking { preferences.data.first() }
+        packageFile.writeText(
+            """{"version":6,"name":"Legacy icon","base":"graphite","canvases":{"panels":{"NOW_PLAYING":{"items":[
+                {"id":"now:play_pause","bounds":{"x":0,"y":0,"width":100,"height":100},
+                "style":{"icon":{"format":"PNG","payload":"$png"}}}
+            ]}}}}""",
+        )
+
+        importPackage()
+        await("theme_package_preview")
+        assertThat(runBlocking { preferences.data.first() }).isEqualTo(before)
+        compose.onNodeWithTag("theme_package_cancel").performClick()
+        assertThat(runBlocking { preferences.data.first() }).isEqualTo(before)
+
+        importPackage()
+        await("theme_package_preview")
+        compose.onNodeWithTag("theme_package_apply").performClick()
+        compose.waitUntil(5_000) { settings.read().customTheme?.name == "Legacy icon" }
+        val saved = runBlocking { UiCanvasSettings(context).state.first().layouts.panels.getValue(UiSurface.NOW_PLAYING) }
+        assertThat(saved.items.single().style.icon).isEqualTo(UiIconAsset(UiIconFormat.PNG, png))
+    }
+
+    private fun assertInvalidPackageDoesNotChangeSettings(json: String) {
+        val original = CustomTheme("Current theme", ThemeMode.DARK)
+        runBlocking {
+            SettingsFiles.edit(preferences) {
+                CustomThemesSettings.storeTheme(it, original, select = true)
+                it[AppearanceSettings.MOOD_BACKGROUND] = false
+            }
+            settings.setNowPlayingLayout(NowPlayingLayout.EXPANDED)
+        }
+        val before = runBlocking { preferences.data.first() }
+        val locale = AppLanguageSettings.transactionLocale(context)
+        val language = locale.read()
+
+        packageFile.writeText(json)
+        importPackage()
+        compose.waitUntilAtLeastOneExists(hasTestTag("theme_package_preview") or hasTestTag("theme_package_error"), 5_000)
+        assertThat(runBlocking { preferences.data.first() }).isEqualTo(before)
+        assertThat(locale.read()).isEqualTo(language)
+        compose.onNodeWithTag("theme_package_preview").assertDoesNotExist()
+        compose.onNodeWithTag("theme_package_apply").assertDoesNotExist()
+        compose.onNodeWithTag("theme_package_error").performScrollTo().assertTextEquals(
+            compose.activity.getString(R.string.theme_package_invalid),
+        )
     }
 
     @Test
