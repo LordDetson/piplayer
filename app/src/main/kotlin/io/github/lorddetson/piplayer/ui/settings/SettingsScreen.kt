@@ -62,6 +62,7 @@ import io.github.lorddetson.piplayer.settings.HiddenFiles
 import io.github.lorddetson.piplayer.settings.NowPlayingLayout
 import io.github.lorddetson.piplayer.settings.ThemeMode
 import io.github.lorddetson.piplayer.tagging.write.TagCoverPreset
+import io.github.lorddetson.piplayer.ui.diagnostics.ProblemReportDialog
 import io.github.lorddetson.piplayer.ui.theme.builtInColorScheme
 import io.github.lorddetson.piplayer.ui.theme.paletteContrast
 
@@ -214,6 +215,14 @@ fun SettingsScreen(
                 stringResource(R.string.settings_licenses_summary),
                 onOpenLicenses,
             )
+            var showingProblemReport by rememberSaveable { mutableStateOf(false) }
+            TextRow(
+                stringResource(R.string.problem_report_title),
+                stringResource(R.string.problem_report_summary),
+            ) { showingProblemReport = true }
+            if (showingProblemReport) {
+                ProblemReportDialog(onClose = { showingProblemReport = false })
+            }
         }
     }
 }
