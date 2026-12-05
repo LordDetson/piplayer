@@ -24,22 +24,37 @@ internal class TagWriteBack(
         suspend fun failed(): Boolean
     }
 
-    suspend fun run(copy: File, size: Long, sha256: ByteArray, consent: Boolean): WriteBackResult =
+    suspend fun run(
+        copy: File,
+        size: Long,
+        sha256: ByteArray,
+        consent: Boolean,
+        recoverCompleted: Boolean = false,
+    ): WriteBackResult =
         withContext(Dispatchers.IO) {
             if (!consent) return@withContext WriteBackResult.NEEDS_CONSENT
             if (!matches(copy, size, sha256)) return@withContext WriteBackResult.INVALID_COPY
+            if (recoverCompleted) {
+                val stamp = verify()
+                if (stamp != null) {
+                    if (!journal.streamed()) return@withContext WriteBackResult.JOURNAL_CHANGED
+                    return@withContext finish(copy, stamp)
+                }
+            }
             repeat(2) {
                 stream(copy)
                 if (!journal.streamed()) return@withContext WriteBackResult.JOURNAL_CHANGED
                 val stamp = verify()
-                if (stamp != null) {
-                    if (!journal.verified(stamp)) return@withContext WriteBackResult.JOURNAL_CHANGED
-                    copy.delete()
-                    return@withContext WriteBackResult.VERIFIED
-                }
+                if (stamp != null) return@withContext finish(copy, stamp)
             }
             if (journal.failed()) WriteBackResult.FAILED else WriteBackResult.JOURNAL_CHANGED
         }
+
+    private suspend fun finish(copy: File, stamp: Stamp): WriteBackResult {
+        if (!journal.verified(stamp)) return WriteBackResult.JOURNAL_CHANGED
+        copy.delete()
+        return WriteBackResult.VERIFIED
+    }
 
     private fun matches(copy: File, size: Long, expectedHash: ByteArray): Boolean = try {
         copy.isFile && copy.length() == size && MessageDigest.isEqual(sha256(copy), expectedHash)

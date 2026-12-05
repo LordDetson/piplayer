@@ -578,6 +578,12 @@ interface LibraryDao {
     )
     suspend fun albumCoverFile(albumKey: String): CoverFileRow?
 
+    @Query(
+        "SELECT f.volume_name AS volume, f.relative_path AS relativePath, f.display_name AS displayName, f.media_store_id AS mediaStoreId " +
+            "FROM track_display d JOIN audio_file f ON f.id = d.file_id WHERE d.album_key = :albumKey ORDER BY $BY_POSITION",
+    )
+    suspend fun albumCoverMembers(albumKey: String): List<CoverMemberRow>
+
     /** Which of the albums [albumKeys] have a song whose embedded picture the tag pass found. */
     @Query(
         "SELECT DISTINCT d.album_key FROM track_display d JOIN audio_file f ON f.id = d.file_id " +
@@ -647,6 +653,7 @@ private const val RELEASE_GROUP = "(CASE WHEN $DECIDED_IDS THEN " +
 
 private const val COVER_FILES = "SELECT f.id AS fileId, f.media_store_id AS mediaStoreId, f.size, f.mtime, " +
     "f.embedded_cover_present AS embedded, f.content_key AS contentKey, d.album_key AS albumKey, " +
+    "f.volume_name AS volume, f.relative_path AS relativePath, f.display_name AS displayName, " +
     "$DECIDED_COVER AS decidedCover, $RELEASE AS releaseMbid, $RELEASE_GROUP AS releaseGroupMbid"
 
 /** An album's songs by disc, track and file name. */
@@ -665,11 +672,17 @@ data class CoverFileRow(
     val embedded: Boolean?,
     val contentKey: String?,
     val albumKey: String?,
+    val volume: String,
+    val relativePath: String,
+    val displayName: String,
     /** The `saved_cover` ID of the decided cover in decimal digits; null without one or for an empty one. */
     val decidedCover: String? = null,
     val releaseMbid: String? = null,
     val releaseGroupMbid: String? = null,
 )
+
+/** An audio file's actual volume, parent folder and name for a folder cover. */
+data class CoverMemberRow(val volume: String, val relativePath: String, val displayName: String, val mediaStoreId: Long)
 
 /** A release and its release group, as covers need them (docs/library.md §13.1). */
 data class CoverReleaseRow(val releaseMbid: String, val releaseGroupMbid: String?)

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="folder_cover_save">Сохранить cover.jpg</string>
+    <string name="folder_cover_confirm">Сохранить</string>
+    <string name="folder_cover_access_required">Разрешите запись в папку альбома в разделе «Настройки → Папки библиотеки».</string>
+    <string name="folder_cover_saved">Файл cover.jpg сохранён</string>
+    <string name="folder_cover_occupied">В папке уже есть cover.jpg. Он сохранён без изменений.</string>
+    <string name="folder_cover_no_image">У этого альбома нет изображения для сохранения.</string>
+    <string name="folder_cover_failed">Не удалось сохранить cover.jpg.</string>
+    <string name="folder_cover_unconfirmed">Не удалось подтвердить сохранение. Проверьте папку назначения.</string>
+    <string name="details_cover_folder">Файл cover.jpg из папки</string>
+    <string name="review_cover_folder">Файл cover.jpg из папки (%1$d × %2$d пикс.)</string>
+</resources>

@@ -66,7 +66,7 @@ in PiPlayer's database by default, and optionally into the file's tags with undo
 ### Out of scope for 1.0
 
 - Lyrics: v1.x (embedded lyrics, `.lrc` files in granted folders, LRCLIB on request; see §9).
-- Background tag writing through folder grants, reading `.lrc` files and writing `cover.jpg` into album folders: v1.x
+- Background tag writing through folder grants, reading `.lrc` files and writing `cover.jpg` into album folders (PIM-27).
   (§7.3, §7.4).
 - Converting legacy-encoded tags that a change does not otherwise touch: v1.x, as a reviewed fix (§3.1).
 - Genres from MusicBrainz (CC BY-NC-SA; behind a setting later, see §9).
@@ -961,7 +961,8 @@ re-checked before release (M5); in M4a they also drive automatic preparation.
     such as one left by a process that died between the file and its row. So the review saves a cover as part of
     Apply, never ahead of it. A row whose file is gone (after a restore), or whose file's length differs from the row's
     number of bytes, stays for the re-fetch and gives no file; saving the same bytes again writes the file anew.
-- Writing `cover.jpg` into the album folder: v1.x, with folder grants.
+- **Save cover.jpg** in the album menu exports the current album artwork as JPEG into one actual member folder.
+  It requires explicit write access to that folder and preserves an existing `cover.jpg` (library.md §13.5).
 
 ## 6. Review UI
 
@@ -1369,8 +1370,10 @@ how far it got.
 4. **Journal.** One user database transaction inserts the journal entry in state `pending`: the file location, the
    copy's path, size and SHA-256, the expected content key, a hash of the new tag values and the diff (old and new
    values).
-5. **Stream back.** Open the original URI with mode `rwt`, stream the copy into it, sync the descriptor and close it;
-   set the entry to `streamed`.
+5. **Stream back.** For interactive writes, open the MediaStore URI with mode `rwt`. For folder-granted background
+   writes, open the pinned document with mode `rw`, verify the file identity and bytes on that descriptor, record
+   the start in the journal and recheck authorization before truncating it. Stream the verified copy, sync and
+   close the descriptor, then mark the entry `streamed`.
 6. **Verify the original.** Check that it has the copy's size and SHA-256, and re-read its tags from the file itself
    (not MediaStore). Then one user database transaction checks the content key against the identity, sets the entry
    to `verified` with the actual size and modification time (from `fstat` on the descriptor), and removes this
@@ -1392,7 +1395,8 @@ how far it got.
    notification arrives before step 6 commits.
 9. **Interrupted writes.** At start-up, an entry left in `pending` or `streamed` means the original may be
    incomplete. The file is marked "interrupted write" in the Fix tab and track details, a notification leads back to
-   the app, and after the next consent PiPlayer streams the kept copy again and continues with step 6.
+   the app. An interactive write requires new consent. A running background batch can continue after restart under
+   the same valid folder access. An already complete copy is verified and recorded without streaming it again.
 10. **Undo that survives restarts**, per file and per batch, from the snapshots and the journal (change history: M4b;
     batch history beyond per-file revert is below the cut line). Undo of a written change is itself a write: it runs
     through this pipeline with its own consent and restores only the keys whose current file value still equals the
@@ -1416,8 +1420,8 @@ how far it got.
       parameters, because DataStore exists only in the main process.
 12. **Playing files.** PiPlayer never writes the current item or the next item in playback order
     (`Player.getNextMediaItemIndex()`), which may already be preloaded for gapless playback. By default such a write
-    waits until the file is neither and is shown as pending; it keeps its grant only while the process lives, and
-    after process death the file needs a new consent (§7.3). From Now Playing the user can choose "Write now":
+    waits until the file is neither and is shown as pending. Interactive writes need new consent after process
+    death (§7.3). From Now Playing the user can choose "Write now":
     PiPlayer pauses, calls `player.stop()` (which keeps the playlist and position), writes, calls `player.prepare()`,
     seeks to the remembered position and resumes.
 13. WAV: warn that Android does not index WAV tags (other apps will still show the file name).
@@ -1427,15 +1431,19 @@ how far it got.
 | Situation | Mechanism | When |
 |-----------|-----------|------|
 | Read the library | `READ_MEDIA_AUDIO` (API 33+) / `READ_EXTERNAL_STORAGE` (≤ 32) + MediaStore | 1.0 |
-| Every interactive write and every user-started batch write, including files in `Download/` and on the SD-card root | `MediaStore.createWriteRequest` for the selection: one per apply where the platform accepts the whole selection, otherwise as few as possible (§8); write while the Activity is alive, or start the foreground service with an Intent whose `ClipData` holds the URIs and whose flags are `FLAG_GRANT_READ_URI_PERMISSION` and `FLAG_GRANT_WRITE_URI_PERMISSION` | 1.0 (M4b) |
-| Apply interrupted by process death | the grant is gone; the remaining files and every write left `pending` or `streamed` (§7.2 step 9) wait for a new consent from the UI | 1.0 (M4b) |
-| Background / library-wide batch writes without a consent per apply | user-picked music folder(s) via `ACTION_OPEN_DOCUMENT_TREE` + persistable grant; health check, re-grant UI and write status per folder | v1.x |
-| `.lrc` and `.cue` files, cover images and playlists next to the music (`READ_MEDIA_AUDIO` does not cover them) | the same folder grant | v1.x |
-| Files in `Download/` or SD-card root (cannot be tree-granted on 11+) | stay on `createWriteRequest`, also after v1.x | 1.0 |
+| Interactive writes, including batch writes, files in `Download/` and files on the SD-card root | `MediaStore.createWriteRequest` for the selection: one per apply where the platform accepts the whole selection, otherwise as few as possible (§8); write while the Activity is alive, or start the foreground service with an Intent whose `ClipData` holds the URIs and whose flags are `FLAG_GRANT_READ_URI_PERMISSION` and `FLAG_GRANT_WRITE_URI_PERMISSION` | 1.0 (M4b) |
+| Interactive apply interrupted by process death | the grant is gone; the remaining files and every write left `pending` or `streamed` (§7.2 step 9) wait for a new consent from the UI | 1.0 (M4b) |
+| Explicitly started background batch writes | Persisted folder access from `ACTION_OPEN_DOCUMENT_TREE` with write approval for the selected folder; review eligible files in Fix and start the batch | PIM-27 |
+| Read local `.lrc` and `cover.jpg` | Read access to a selected folder | PIM-27 |
+| Save album `cover.jpg` | Write approval for the chosen member folder | PIM-27 |
+| Files in `Download/` or on the SD-card root | `createWriteRequest` | 1.0 |
 | Never | `MANAGE_EXTERNAL_STORAGE` (Play policy rejects it for media apps) | |
 
-- In 1.0, playlist import and export (M3U8, below the cut line) use the system file picker, and folder images reach
-  PiPlayer only through system thumbnails (§5.2); CUE support remains later.
+- Playlist import and export (M3U8) use the system file picker. CUE remains a separate feature.
+- Folder grants alone enable access. Starting background writing is a separate confirmation in Fix. The approved
+  batch keeps the selected files and folders across restarts. Stop cancels future writes while preserving the
+  recovery journal for an interrupted file. **Recover background writes** uses the original approved options. A new
+  background review can replace an untouched working copy with new approval when the old folder approval no longer applies.
 - A short in-app explanation comes before the system write dialog and, in v1.x, before the system trash dialog
   (`createTrashRequest`). Canceling a system dialog is not an error: the result stays saved in PiPlayer and the file
   is shown as not written.
@@ -1450,14 +1458,9 @@ how far it got.
 ### 7.4 minSdk 30 now, 26 later
 
 - 1.0 ships with `minSdk 30`, `targetSdk 36`.
-- All file writes go through one interface (for example `TagWriteAccess`) that exists from day one. Its shape:
-  `requestAccess(files)` returns an `IntentSender` to launch with `ActivityResultContracts.StartIntentSenderForResult`,
-  or nothing when access is already granted; `openForWrite(file)` returns a `ParcelFileDescriptor`. 1.0 ships one
-  implementation, `MediaStoreWriteAccess` (`createWriteRequest`, API 30+), for every interactive and user-started
-  batch write. The second, `SafTreeWriteAccess` (persistable folder grant, identical on API 26 to 36), follows in v1.x
-  together with background batch writes, the folder health check, `.lrc` reading and `cover.jpg` writing. A batch
-  interrupted during apply resumes after a new consent from the UI (§8). No caller checks `Build.VERSION` directly,
-  and no caller knows which implementation serves a file.
+- Tag writes use `TagWriteAccess`. The interactive route uses `MediaStore.createWriteRequest` (API 30+) and requests
+  new consent to resume after process death. The background route verifies the bound folder grant and uses a
+  non-truncating SAF descriptor before the journaled stream-back step (§7.2).
 - Lowering to 26 later is possible only once `SafTreeWriteAccess` exists, and means: route API 26 to 29 to
   `SafTreeWriteAccess` only (no per-file consent dialogs on API 29, no legacy `WRITE_EXTERNAL_STORAGE` path), keep
   `READ_EXTERNAL_STORAGE` with `maxSdkVersion="32"` (§7.3), and add API 26 and 29 emulators to the instrumented test

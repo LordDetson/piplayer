@@ -35,6 +35,8 @@ internal data class TagWriteRecord(
     val id3v2Changes: Map<String, TagChange>? = null,
     val writtenPartHashes: Map<Int, Int> = emptyMap(),
     val verifiedReferences: VerifiedTagReferences? = null,
+    val background: Boolean = false,
+    val backgroundApproval: String? = null,
 ) {
     fun withVerifiedReferences(winners: Map<Int, Long>, defaultDecision: Long?, actual: Map<Int, Int>): TagWriteRecord {
         val typed = hashesFromChanges()

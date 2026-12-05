@@ -43,6 +43,24 @@ internal class TagWriteJournal(private val database: UserDatabase) {
     suspend fun resumableSingles(identityId: Long? = null): List<AppliedChangeEntity> = dao.resumableSingles(identityId)
     suspend fun resumableForTrack(identityId: Long): List<AppliedChangeEntity> = dao.resumableForTrack(identityId)
     suspend fun abandonPending(id: Long): Boolean = dao.abandonPending(id) == 1
+
+    suspend fun abandonPendingBackground(item: TagApplyItem): Boolean = database.withWriteTransaction {
+        val id = item.writeId ?: return@withWriteTransaction false
+        val apply = database.tagApplyQueue()
+        if (item.result != "queued" || apply.item(item.planId, item.fileId) != item) return@withWriteTransaction false
+        val entry = dao.entry(id) ?: return@withWriteTransaction false
+        val batch = Hex.mbidBytes(item.planId) ?: return@withWriteTransaction false
+        if (entry.state != "pending" || entry.batchUuid?.contentEquals(batch) != true ||
+            entry.decisionId != item.decisionId || Hex.text(entry.expectedContentKey) != item.contentKey ||
+            entry.volumeName != item.volumeName || entry.relativePath != item.relativePath || entry.displayName != item.displayName
+        ) return@withWriteTransaction false
+        val record = TagWriteRecord.decode(entry.diff) ?: return@withWriteTransaction false
+        if (!record.background || record.backgroundApproval.isNullOrBlank() || dao.abandonPendingBatch(id) != 1) {
+            return@withWriteTransaction false
+        }
+        check(apply.detachWrite(item.planId, item.fileId, id) == 1)
+        true
+    }
     suspend fun observedWrites(identityIds: Collection<Long>): Map<Long, List<AppliedChangeEntity>> =
         identityIds.distinct().chunked(500).flatMap { dao.observedWrites(it) + archive.forIdentities(it) }
             .distinctBy { it.id }.groupBy { it.identityId }
@@ -56,6 +74,7 @@ internal class TagWriteJournal(private val database: UserDatabase) {
     suspend fun libraryRefreshed(id: Long) = dao.libraryRefreshed(id)
 
     suspend fun beginStreaming(id: Long): Boolean = dao.markStreaming(id) == 1
+    suspend fun restorePendingBeforeTruncate(id: Long) = dao.restorePendingBeforeTruncate(id)
     suspend fun streamed(id: Long): Boolean = dao.markStreamed(id) == 1
     suspend fun verified(
         id: Long, size: Long, mtime: Long, at: Long, undoOf: Long? = null,
@@ -145,11 +164,17 @@ interface TagWriteDao {
     @Query("UPDATE applied_change SET state = 'abandoned' WHERE id = :id AND batch_uuid IS NULL AND state = 'pending'")
     suspend fun abandonPending(id: Long): Int
 
+    @Query("UPDATE applied_change SET state = 'abandoned' WHERE id = :id AND batch_uuid IS NOT NULL AND state = 'pending'")
+    suspend fun abandonPendingBatch(id: Long): Int
+
     @Query("UPDATE applied_change SET undone_at = :at WHERE id = :id AND state = 'verified' AND undone_at IS NULL")
     suspend fun markUndone(id: Long, at: Long): Int
 
     @Query("UPDATE applied_change SET state = 'streaming' WHERE id = :id AND state IN ('pending', 'streaming', 'streamed', 'failed')")
     suspend fun markStreaming(id: Long): Int
+
+    @Query("UPDATE applied_change SET state = 'pending' WHERE id = :id AND state = 'streaming'")
+    suspend fun restorePendingBeforeTruncate(id: Long): Int
 
     @Query("UPDATE applied_change SET state = 'streamed' WHERE id = :id AND state IN ('pending', 'streaming', 'streamed')")
     suspend fun markStreamed(id: Long): Int

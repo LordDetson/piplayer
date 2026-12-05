@@ -24,9 +24,12 @@ internal class TagApplyWork(
     private val session: TagWriteSession,
     private val target: suspend (TagApplyItem) -> TagWriteTarget?,
     private val playback: TagWriteGate? = null,
+    private val usesBackgroundAccess: suspend (Long) -> Boolean = { false },
     private val diff: suspend (TagApplyItem, TagWritingOptions) -> ((TagReport) -> TagDiff)?,
 ) {
     private val writing = Mutex()
+
+    suspend fun <T> exclusive(block: suspend () -> T): T = writing.withLock { block() }
 
     suspend fun applyWhenAvailable(group: TagApplyGroup, stop: Deferred<Unit>? = null, onWaiting: (Set<String>) -> Unit = {}) {
         val shouldContinue = { stop?.isCompleted != true }
@@ -59,6 +62,7 @@ internal class TagApplyWork(
         val files = LinkedHashMap<Long, Uri>()
         val seen = HashSet<Uri>()
         for (item in queue.remaining(planId).sortedBy { it.writeId == null }) {
+            if (item.writeId?.let { usesBackgroundAccess(it) } == true) continue
             val uri = resolve(item)?.uri ?: continue
             if (seen.add(uri)) files[item.fileId] = uri
             if (files.size == MEDIASTORE_WRITE_REQUEST_LIMIT) break
@@ -73,6 +77,7 @@ internal class TagApplyWork(
         for (item in queue.remaining(group.planId)) {
             if (!shouldContinue()) break
             val approved = group.files[item.fileId] ?: continue
+            if (item.writeId?.let { usesBackgroundAccess(it) } == true) continue
             val file = resolve(item)?.takeIf { it.uri == approved } ?: continue
             val uri = file.uri.toString()
             val lease = playback?.tryWrite(uri)
@@ -93,7 +98,7 @@ internal class TagApplyWork(
         blocked
     }
 
-    private suspend fun resolve(item: TagApplyItem): TagWriteTarget? = target(item)?.takeIf { file ->
+    suspend fun resolve(item: TagApplyItem): TagWriteTarget? = target(item)?.takeIf { file ->
         file.decisionId == item.decisionId && file.contentKey == item.contentKey &&
             file.volume == item.volumeName && file.relativePath == item.relativePath && file.displayName == item.displayName
     }

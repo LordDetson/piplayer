@@ -35,6 +35,9 @@ interface PictureProbe {
     /** Whether Android has a thumbnail for the file at [uri]. */
     suspend fun hasThumbnail(uri: String): Boolean
 
+    /** The decoded folder cover's original dimensions and file size, if it is accessible. */
+    suspend fun folder(step: CoverStep.Folder): CoverDetail? = null
+
     /** Whether the lazy Cover Art Archive [step] gives a picture, as the loader would load it (§18.3). */
     suspend fun online(step: CoverStep.Caa): Boolean = false
 }
@@ -176,6 +179,7 @@ class LibraryTrackDetails(
         }
         is CoverStep.Embedded ->
             probe.embedded(step.file.uri)?.let { CoverDetail(CoverSource.EMBEDDED, it.width, it.height, stored.file.embeddedCoverBytes) }
+        is CoverStep.Folder -> probe.folder(step)
         is CoverStep.Thumbnail -> if (probe.hasThumbnail(step.file.uri)) CoverDetail(CoverSource.THUMBNAIL) else null
         is CoverStep.Caa -> if (probe.online(step)) CoverDetail(CoverSource.CAA) else null
     }

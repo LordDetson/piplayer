@@ -3,6 +3,7 @@ package io.github.lorddetson.piplayer.ui.fix
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -25,6 +26,7 @@ import io.github.lorddetson.piplayer.userdata.TagApplyQueue
 import io.github.lorddetson.piplayer.userdata.UserData
 import java.util.UUID
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
@@ -149,4 +151,31 @@ class FixTabTest {
             runBlocking { user.tagApplyQueue().deleteQueued(uuid, 1) }
         }
     }
+
+    @Test
+    fun queuedTagsCanBeReviewedSeparatelyForBackgroundWriting() {
+        val uuid = UUID.randomUUID().toString()
+        val context = TestFiles.targetContext
+        val user = UserData.database(context)
+        runBlocking {
+            Library.read(context) { database ->
+                runBlocking { database.batches().save(BatchEntity(uuid, 1000, BatchEntity.SOURCE_SELECTION, BatchEntity.STATUS_DONE)) }
+            }
+            TagApplyQueue(user).save(listOf(TagApplyItem(uuid, 1, "00".repeat(32), 1, "external_primary", "Music/", "test.mp3")))
+        }
+        try {
+            tap(hasTestTag(BottomBarTags.FIX))
+            tap(hasText(text(R.string.batch_tag_write_open)))
+            waitFor(hasText(text(R.string.batch_tag_write_title)))
+            waitFor(hasTestTag("batch_tag_background_review"))
+            compose.onNode(hasTestTag("batch_tag_background_recovery")).assertDoesNotExist()
+            tap(hasTestTag("batch_tag_background_review"))
+            waitFor(hasText(compose.activity.getString(R.string.batch_tag_background_selection, 1, 0, 1)))
+            compose.onNode(hasTestTag("batch_tag_background_start")).assertIsNotEnabled()
+            assertEquals("queued", runBlocking { user.tagApplyQueue().item(uuid, 1)?.result })
+        } finally {
+            runBlocking { user.tagApplyQueue().deleteQueued(uuid, 1) }
+        }
+    }
+
 }

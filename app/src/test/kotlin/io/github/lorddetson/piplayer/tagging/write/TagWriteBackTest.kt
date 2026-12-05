@@ -55,6 +55,23 @@ class TagWriteBackTest {
     }
 
     @Test
+    fun `recovery finalizes an already complete copy without streaming again`() = runBlocking<Unit> {
+        val copy = copy()
+        val output = File(directory, "original.mp3").apply { writeBytes(contents) }
+        val journal = RecordingJournal()
+        val writer = TagWriteBack(
+            journal,
+            stream = { error("Already complete output was opened for writing") },
+            verify = { Stamp(output.length(), 12) },
+        )
+
+        assertThat(writer.run(copy, contents.size.toLong(), digest, consent = true, recoverCompleted = true))
+            .isEqualTo(WriteBackResult.VERIFIED)
+        assertThat(journal.events).containsExactly("streamed", "verified")
+        assertThat(copy.exists()).isFalse()
+    }
+
+    @Test
     fun `two verification mismatches keep the copy and mark the write failed`() = runBlocking<Unit> {
         val copy = copy()
         val journal = RecordingJournal()

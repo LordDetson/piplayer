@@ -72,6 +72,9 @@ object BitmapCodec : ImageCodec<Bitmap> {
 
     override fun decode(bytes: ByteArray, size: Int): Bitmap? = decode(ImageDecoder.createSource(ByteBuffer.wrap(bytes)), size)
 
+    fun decode(bytes: ByteArray, size: Int, dimensions: (Int, Int) -> Unit): Bitmap? =
+        decode(ImageDecoder.createSource(ByteBuffer.wrap(bytes)), size, dimensions)
+
     override fun weight(image: Bitmap): Long = image.allocationByteCount.toLong()
 
     /** A JPEG starts with its start-of-image marker. */
@@ -82,9 +85,10 @@ object BitmapCodec : ImageCodec<Bitmap> {
     fun decode(file: File, size: Int): Bitmap? = if (file.isFile) decode(ImageDecoder.createSource(file), size) else null
 
     /** Decodes [source] so that its shorter side is [size] at most ([CoverSizes.target]); the decoder scales as it decodes. */
-    fun decode(source: ImageDecoder.Source, size: Int): Bitmap? = try {
+    private fun decode(source: ImageDecoder.Source, size: Int, dimensions: ((Int, Int) -> Unit)? = null): Bitmap? = try {
         ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            dimensions?.invoke(info.size.width, info.size.height)
             val (width, height) = CoverSizes.target(info.size.width, info.size.height, size)
             if (width != info.size.width || height != info.size.height) decoder.setTargetSize(width, height)
         }
@@ -110,6 +114,7 @@ class AndroidCoverSources(
     private val ownDir: File,
     private val saved: SavedCovers? = null,
     private val caa: CaaCoverSource<Bitmap>? = null,
+    private val folderCover: suspend (CoverFolder, Int) -> Bitmap? = { _, _ -> null },
 ) : CoverSources<Bitmap> {
 
     companion object {
@@ -123,6 +128,7 @@ class AndroidCoverSources(
         is CoverStep.Embedded -> EmbeddedPictures.read(context, step.file.uri.toUri())?.let { bytes ->
             withContext(Dispatchers.Default) { BitmapCodec.decode(bytes, size) }
         }
+        is CoverStep.Folder -> folderCover(step.folder, size)
         is CoverStep.Thumbnail -> thumbnail(step.file.uri.toUri(), size)?.let { BitmapCodec.scaled(it, size) }
         // The row's file, as long as it is the one the step names: a row ID used again names other bytes.
         is CoverStep.Saved -> saved?.file(step.id)?.takeIf { it.name == step.fileName }?.let { file ->

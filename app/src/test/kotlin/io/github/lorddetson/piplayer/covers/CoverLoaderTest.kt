@@ -149,6 +149,22 @@ class CoverLoaderTest {
     }
 
     @Test
+    fun aFolderCoverAndItsFallbackCannotOutliveTheCurrentGrantOrJpeg() = runTest {
+        val folder = CoverStep.Folder(CoverFolder("external_primary", "Music/R/", setOf("a.mp3")))
+        steps = listOf(folder, thumbnail)
+        val loader = loader()
+        sources.pictures[folder] = "F"
+        sources.pictures[thumbnail] = "T"
+
+        assertThat(loader.load(request, 96)).isEqualTo("F@96")
+        sources.pictures[folder] = null
+        assertThat(loader.load(request, 96)).isEqualTo("T@96")
+        assertThat(loader.encoded(request, 96)).isEqualTo("T@96".toByteArray())
+        sources.pictures[folder] = "New"
+        assertThat(loader.load(request, 96)).isEqualTo("New@96")
+    }
+
+    @Test
     fun noPictureAnywhereIsNullAndRemembered() = runTest {
         val loader = loader()
 

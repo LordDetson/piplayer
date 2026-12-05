@@ -738,6 +738,7 @@ private fun coverLabel(source: CoverSource) = when (source) {
     CoverSource.ALBUM_OWN -> R.string.details_cover_album_own
     CoverSource.SAVED -> R.string.details_cover_saved
     CoverSource.EMBEDDED -> R.string.details_cover_embedded
+    CoverSource.FOLDER -> R.string.details_cover_folder
     CoverSource.THUMBNAIL -> R.string.details_cover_thumbnail
     CoverSource.CAA -> R.string.details_cover_caa
     CoverSource.NONE -> R.string.details_cover_none

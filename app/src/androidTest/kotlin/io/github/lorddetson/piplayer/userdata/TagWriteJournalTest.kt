@@ -2,6 +2,7 @@ package io.github.lorddetson.piplayer.userdata
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.lorddetson.piplayer.TestFiles
+import io.github.lorddetson.piplayer.library.identity.Hex
 import io.github.lorddetson.piplayer.library.values.DecidedField
 import io.github.lorddetson.piplayer.library.values.DecisionKind
 import io.github.lorddetson.piplayer.settings.ProtectedField
@@ -112,6 +113,68 @@ class TagWriteJournalTest {
             assertThat(opened.user().identitiesHoldingData()).containsExactly(7L)
         } finally {
             opened.close()
+        }
+    }
+
+    @Test
+    fun anUntouchedBackgroundCopyCanBeReplacedAfterReopening() = runBlocking<Unit> {
+        val item = item("prepared.mp3", 1)
+        val change = backgroundChange(item)
+        val oldId = withDatabase { opened ->
+            TagApplyQueue(opened).save(listOf(item))
+            val journal = TagWriteJournal(opened)
+            val id = requireNotNull(journal.prepareForApply(backup(item.displayName), change, item))
+            assertThat(journal.abandonPendingBackground(item.copy(writeId = id + 1))).isFalse()
+            assertThat(journal.abandonPendingBackground(item.copy(writeId = id))).isTrue()
+            assertThat(journal.entry(id)?.state).isEqualTo("abandoned")
+            id
+        }
+        withDatabase { reopened ->
+            val journal = TagWriteJournal(reopened)
+            assertThat(reopened.tagApplyQueue().item(item.planId, item.fileId)).isEqualTo(item)
+            assertThat(journal.beginStreaming(oldId)).isFalse()
+            val replacement = journal.prepareForApply(backup(item.displayName), change, item)
+            assertThat(replacement).isNotNull().isNotEqualTo(oldId)
+        }
+    }
+
+    @Test
+    fun replacingAPendingCopyKeepsAlreadyStartedAndInteractiveWritesAttached() = runBlocking<Unit> {
+        withDatabase { database ->
+            val queue = TagApplyQueue(database)
+            val journal = TagWriteJournal(database)
+            for ((fileId, state) in listOf("streaming", "streamed", "failed", "interactive").withIndex()) {
+                val item = item("$state.mp3", fileId.toLong())
+                queue.save(listOf(item))
+                val change = backgroundChange(item).let { if (state == "interactive") it.copy(diff = ByteArray(0)) else it }
+                val id = requireNotNull(journal.prepareForApply(backup(item.displayName), change, item))
+                when (state) {
+                    "streaming" -> assertThat(journal.beginStreaming(id)).isTrue()
+                    "streamed" -> assertThat(journal.streamed(id)).isTrue()
+                    "failed" -> assertThat(journal.failed(id)).isTrue()
+                }
+                val linked = item.copy(writeId = id)
+                assertThat(journal.abandonPendingBackground(linked)).isFalse()
+                assertThat(database.tagApplyQueue().item(item.planId, item.fileId)).isEqualTo(linked)
+            }
+        }
+    }
+
+    private fun item(file: String, id: Long) = TagApplyItem(
+        "03883ec1-8009-43e0-8ca1-101400946859", id, "00".repeat(32), 8, "external_primary", "Music/", file,
+    )
+
+    private fun backgroundChange(item: TagApplyItem) = change(item.displayName).copy(
+        batchUuid = Hex.mbidBytes(item.planId),
+        diff = TagWriteRecord(ByteArray(32), 1, 2, emptyMap(), background = true, backgroundApproval = "prepared approval").encode(),
+    )
+
+    private inline fun <T> withDatabase(block: (UserDatabase) -> T): T {
+        val database = UserDatabase.open(context, name)
+        return try {
+            block(database)
+        } finally {
+            database.close()
         }
     }
 

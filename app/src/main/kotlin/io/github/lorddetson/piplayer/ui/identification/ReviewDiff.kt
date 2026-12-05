@@ -56,7 +56,7 @@ sealed interface ShownCover {
     data object Thumbnail : ShownCover
 
     /** A cover of known size: an embedded picture, or any other source whose size details show. */
-    data class Known(val width: Int, val height: Int, val bytes: Long?) : ShownCover
+    data class Known(val width: Int, val height: Int, val bytes: Long?, val folder: Boolean = false) : ShownCover
 }
 
 /** A cover the card proposes (TI §6): the release's front image, or an image the cover picker chose. */
@@ -157,7 +157,7 @@ object ReviewDiff {
             CoverSource.ALBUM_OWN -> ShownCover.Own(song = false)
             CoverSource.NONE -> ShownCover.None
             CoverSource.THUMBNAIL -> ShownCover.Thumbnail
-            else -> size?.let { ShownCover.Known(it.width, it.height, it.bytes) } ?: ShownCover.Thumbnail
+            else -> size?.let { ShownCover.Known(it.width, it.height, it.bytes, folder = source == CoverSource.FOLDER) } ?: ShownCover.Thumbnail
         }
     }
 

@@ -5,6 +5,7 @@ import android.content.IntentSender
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.os.storage.StorageManager
+import android.provider.MediaStore
 import android.util.Log
 import androidx.room3.withWriteTransaction
 import io.github.lorddetson.piplayer.covers.Covers
@@ -15,6 +16,7 @@ import io.github.lorddetson.piplayer.library.values.DecidedField
 import io.github.lorddetson.piplayer.library.values.DecisionResolver
 import io.github.lorddetson.piplayer.library.values.ManualTagValues
 import io.github.lorddetson.piplayer.nativelib.taglib.Id3v1WritePolicy
+import io.github.lorddetson.piplayer.playback.lyrics.LyricsFolderGrants
 import io.github.lorddetson.piplayer.notifications.TagWriteNotifications
 import io.github.lorddetson.piplayer.settings.TagWritingOptions
 import io.github.lorddetson.piplayer.settings.TagWritingSettings
@@ -29,6 +31,7 @@ import io.github.lorddetson.piplayer.tagging.TaggerClient
 import io.github.lorddetson.piplayer.tagging.TaggerResult
 import io.github.lorddetson.piplayer.userdata.AppliedChangeEntity
 import io.github.lorddetson.piplayer.userdata.Decisions
+import io.github.lorddetson.piplayer.userdata.TagApplyItem
 import io.github.lorddetson.piplayer.userdata.TagApplyQueue
 import io.github.lorddetson.piplayer.userdata.TagWriteJournal
 import io.github.lorddetson.piplayer.userdata.TrackLegacyEncoding
@@ -38,6 +41,7 @@ import io.github.lorddetson.piplayer.userdata.decode
 import java.io.File
 import java.io.FileNotFoundException
 import java.util.Base64
+import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -98,12 +102,20 @@ internal sealed interface TagUndoOutcome {
     data object Failed : TagUndoOutcome
 }
 
+internal enum class BackgroundTagAttempt { SETTLED, UNAVAILABLE, PLAYBACK, VOLUME }
+
+internal suspend fun backgroundStorageUnavailable(
+    volumeMissing: Boolean,
+    holdsGrant: suspend () -> Boolean,
+    stillApproved: suspend () -> Boolean,
+): BackgroundTagAttempt = if (volumeMissing && holdsGrant() && stillApproved()) BackgroundTagAttempt.VOLUME else BackgroundTagAttempt.UNAVAILABLE
+
 internal class BatchTagWriter(
     context: Context,
     library: LibraryAccess = LibraryAccess.app(context),
     private val database: UserDatabase = UserData.database(context),
     private val tagger: TaggerClient = Tagger.client(context),
-    staging: File = File(context.applicationContext.noBackupFilesDir, "tag-writes"),
+    private val staging: File = File(context.applicationContext.noBackupFilesDir, "tag-writes"),
     onLibraryTagsStored: (List<SongRow>) -> Unit = {},
     loadCover: suspend (Long, TagCoverPreset) -> TagArtwork? =
         { id, preset -> Covers.saved(context).file(id)?.let { encodeFrontCover(it, preset) } },
@@ -120,6 +132,7 @@ internal class BatchTagWriter(
     private val activeSingles = HashSet<Long>()
     private val access = MediaStoreWriteAccess(app)
     private val journal = TagWriteJournal(database)
+    private val saf = SafTagWriteTargets(app)
     private val libraryRefresh = TagWriteLibrary(app, library, journal, legacyEncodings, onLibraryTagsStored)
     private val session = TagWriteSession(
         directory = staging,
@@ -137,6 +150,7 @@ internal class BatchTagWriter(
         queue, session,
         target = plans::target,
         playback = playbackTagWriteGate,
+        usesBackgroundAccess = ::usesBackgroundAccess,
         diff = plans::diff,
     )
 
@@ -161,6 +175,162 @@ internal class BatchTagWriter(
     suspend fun nextGroup(batchUuid: String): TagApplyGroup = planning.withLock {
         if (queue.results(batchUuid).isEmpty()) queue.save(plans.forBatch(batchUuid))
         work.nextGroup(batchUuid, settings.options.first())
+    }
+
+    suspend fun hasBackgroundRecovery(batch: String): Boolean = queue.remaining(batch).any { item ->
+        item.writeId?.let { backgroundRecord(it)?.backgroundApproval != null } == true
+    }
+
+    suspend fun reviewBackground(
+        batch: String,
+        mode: BackgroundTagReviewMode = BackgroundTagReviewMode.FRESH,
+    ): BackgroundTagReview = withContext(Dispatchers.IO) {
+        planning.withLock {
+            if (queue.results(batch).isEmpty()) queue.save(plans.forBatch(batch))
+            val candidates = queue.remaining(batch).mapNotNull { item ->
+                val entry = item.writeId?.let { journal.entry(it) }
+                val prepared = entry?.let { preparedBackgroundApproval(it) }
+                val replace = mode == BackgroundTagReviewMode.FRESH && entry?.state == "pending" && prepared != null
+                Triple(item, prepared, replace).takeIf { replace || mode.accepts(item.writeId, prepared?.marker) }
+            }
+            val currentOptions = settings.options.first()
+            val owned = saf.writableGrants()
+            var belongsInRecovery = 0
+            val files = if (owned.isEmpty()) emptyList() else candidates.mapNotNull { (item, prepared, replace) ->
+                val target = work.resolve(item)?.takeIf { it.taggerTarget == TagTarget.LibraryFile(item.fileId) }
+                    ?: return@mapNotNull null
+                val recovery = prepared?.let { original ->
+                    val current = plans.approval(item, original.options) ?: return@let null
+                    saf.pin(item, target.uri, current.revision(), owned, original.options, original.id, original.marker)
+                }
+                if (mode == BackgroundTagReviewMode.RECOVERY) return@mapNotNull recovery
+                if (recovery != null) {
+                    belongsInRecovery++
+                    return@mapNotNull null
+                }
+                val approval = plans.approval(item, currentOptions) ?: return@mapNotNull null
+                saf.pin(item, target.uri, approval.revision(), owned, currentOptions, UUID.randomUUID().toString(), null)
+                    ?.copy(replacesPendingWriteId = item.writeId.takeIf { replace })
+            }
+            BackgroundTagReview(batch, files, candidates.size - belongsInRecovery - files.size, mode)
+        }
+    }
+
+    suspend fun applyBackground(
+        run: BackgroundTagRun,
+        pin: BackgroundTagFile,
+        authorize: suspend (suspend () -> Unit) -> Boolean,
+    ): BackgroundTagAttempt = work.exclusive {
+        val dao = database.tagApplyQueue()
+        val item = dao.item(run.batch, pin.fileId) ?: return@exclusive BackgroundTagAttempt.SETTLED
+        if (item.result == "skipped") return@exclusive BackgroundTagAttempt.SETTLED
+        val approval = pin.approval(run.batch)
+        val pendingToReplace = pin.replacesPendingWriteId.takeIf { run.mode == BackgroundTagReviewMode.FRESH }
+        suspend fun matchesAttachment(live: TagApplyItem): Boolean {
+            val id = live.writeId ?: return true
+            val entry = journal.entry(id) ?: return false
+            if (id == pendingToReplace) return entry.state == "pending" && preparedBackgroundApproval(entry) != null
+            return TagWriteRecord.decode(entry.diff)?.let { it.background && it.backgroundApproval == approval } == true
+        }
+        if (item.result != "queued" || !pin.matches(item) || !matchesAttachment(item)) return@exclusive BackgroundTagAttempt.UNAVAILABLE
+        val tree = LyricsFolderGrants.localTree(Uri.parse(pin.treeUri))
+            ?: return@exclusive BackgroundTagAttempt.UNAVAILABLE
+        suspend fun holdsGrant() = saf.writableGrants()[tree] == pin.grant
+        suspend fun stillApproved(): Boolean {
+            val live = dao.item(run.batch, pin.fileId)
+            return live != null && live.result == "queued" && pin.matches(live) &&
+                matchesAttachment(live) &&
+                plans.approval(live, pin.options)?.revision() == pin.revision
+        }
+        fun awaitingVolume() = pin.volume != MediaStore.VOLUME_EXTERNAL_PRIMARY && !saf.hasVolume(pin)
+        suspend fun storageUnavailable(): BackgroundTagAttempt =
+            backgroundStorageUnavailable(awaitingVolume(), ::holdsGrant, ::stillApproved)
+        if (!holdsGrant()) return@exclusive BackgroundTagAttempt.UNAVAILABLE
+        val approved = plans.approval(item, pin.options)?.takeIf { it.revision() == pin.revision }
+            ?: return@exclusive BackgroundTagAttempt.UNAVAILABLE
+        if (awaitingVolume()) return@exclusive storageUnavailable()
+        val target = work.resolve(item)?.takeIf {
+            it.uri.toString() == pin.mediaUri && it.taggerTarget == TagTarget.LibraryFile(pin.fileId)
+        } ?: return@exclusive storageUnavailable()
+        val lease = playbackTagWriteGate.tryWrite(pin.mediaUri, pin.documentUri) ?: return@exclusive BackgroundTagAttempt.PLAYBACK
+        lease.use {
+            if (!saf.matches(pin)) return@exclusive storageUnavailable()
+            val folderAccess = saf.access(
+                pin, approval, access, stillApproved = ::stillApproved,
+                commitApproved = { action ->
+                    database.withWriteTransaction {
+                        if (!stillApproved()) throw SecurityException("The approved changes are out of date")
+                        action()
+                    }
+                }, authorize = authorize,
+            ) ?: return@exclusive BackgroundTagAttempt.UNAVAILABLE
+            try {
+                val readyItem = if (pendingToReplace != null && item.writeId == pendingToReplace) {
+                    val old = journal.entry(pendingToReplace) ?: return@exclusive BackgroundTagAttempt.UNAVAILABLE
+                    var detached = false
+                    folderAccess.authorizeBackgroundVerification(target.uri) { detached = journal.abandonPendingBackground(item) }
+                    if (!detached) return@exclusive BackgroundTagAttempt.UNAVAILABLE
+                    removeAbandonedFiles(old.copyPath)
+                    item.copy(writeId = null)
+                } else item
+                val id = readyItem.writeId ?: when (val copy = session.prepareForApply(target, readyItem, pin.id3v1, folderAccess, approved::diff)) {
+                    is QueuedTagWrite.Ready -> copy.id
+                    is QueuedTagWrite.Skipped -> {
+                        if (copy.reason == PreparationFailure.NO_CHANGES) {
+                            var skipped = false
+                            folderAccess.authorizeBackgroundVerification(target.uri) { skipped = queue.finish(readyItem, "skipped") }
+                            if (skipped) return@exclusive BackgroundTagAttempt.SETTLED
+                        }
+                        if (copy.reason == PreparationFailure.UNVERIFIED) return@exclusive storageUnavailable()
+                        return@exclusive BackgroundTagAttempt.UNAVAILABLE
+                    }
+                }
+                when (session.write(id, target, consent = true, backgroundAccess = folderAccess)) {
+                    WriteBackResult.VERIFIED -> BackgroundTagAttempt.SETTLED
+                    WriteBackResult.INTERRUPTED -> storageUnavailable()
+                    else -> BackgroundTagAttempt.UNAVAILABLE
+                }
+            } catch (_: SecurityException) {
+                BackgroundTagAttempt.UNAVAILABLE
+            } catch (_: FileNotFoundException) {
+                storageUnavailable()
+            }
+        }
+    }
+
+    private fun BackgroundTagFile.matches(item: TagApplyItem) = decisionId == item.decisionId && contentKey == item.contentKey &&
+        volume == item.volumeName && path == item.relativePath && name == item.displayName
+
+    private suspend fun usesBackgroundAccess(writeId: Long): Boolean =
+        backgroundRecord(writeId) != null
+
+    private suspend fun backgroundRecord(writeId: Long): TagWriteRecord? =
+        journal.entry(writeId)?.let { TagWriteRecord.decode(it.diff) }?.takeIf { it.background }
+
+    private fun preparedBackgroundApproval(entry: AppliedChangeEntity): PreparedBackgroundApproval? {
+        val record = TagWriteRecord.decode(entry.diff)?.takeIf { it.background } ?: return null
+        val marker = record.backgroundApproval ?: return null
+        val parts = marker.split(':')
+        if (parts.size != 4) return null
+        val policy = Id3v1WritePolicy.entries.find { it.name == parts[1] } ?: return null
+        val cover = TagCoverPreset.entries.find { it.name == parts[2] } ?: return null
+        return PreparedBackgroundApproval(marker, parts[0], TagWritingOptions(policy, cover))
+    }
+
+    private data class PreparedBackgroundApproval(val marker: String, val id: String, val options: TagWritingOptions)
+
+    private fun removeAbandonedFiles(path: String) {
+        runCatching {
+            val copies = File(staging, "copies").canonicalFile
+            val copy = File(copies, path)
+            if (copy.name != path || copy.canonicalFile.parentFile != copies) return
+            if (copy.isFile) copy.delete()
+            val snapshots = File(staging, "snapshots").canonicalFile
+            for (suffix in listOf(".json", "-covers.json")) {
+                val snapshot = File(snapshots, copy.nameWithoutExtension + suffix)
+                if (snapshot.isFile && snapshot.canonicalFile.parentFile == snapshots) snapshot.delete()
+            }
+        }.onFailure { Log.w("BatchTagWriter", "Could not remove abandoned working files", it) }
     }
 
     fun request(group: TagApplyGroup): IntentSender? = access.requestAccess(group.files.values.toList())

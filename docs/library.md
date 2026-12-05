@@ -1072,8 +1072,8 @@ Covers for controllers outside PiPlayer (part B, §13.8): a content provider tha
   4. the picture embedded in the file, read on demand by Media3's extractors, the reader playback uses (§13.3): a front
      cover wins over other pictures, otherwise the last picture counts (playback.md §3.4). It is skipped when the tag pass
      found no picture in the file (`embedded_cover_present` is 0); an unread file is tried;
-  5. the system thumbnail of the file (`ContentResolver.loadThumbnail` on its media index URI), which Android takes from
-     the embedded picture or from an image in the file's folder;
+  5. `cover.jpg` in the song's actual folder when that folder has read access, followed by the system thumbnail
+     (`ContentResolver.loadThumbnail` on the media index URI);
   6. the lazy Cover Art Archive cover: only while online lookups are on (TI §9) and only for a song whose release MBID is
      known, the decided one when the MusicBrainz IDs are decided (a decided field without a release counts as none),
      otherwise the tags' one of a read file; an ID that is not an MBID gives none. It is the release's front image,
@@ -1082,12 +1082,13 @@ Covers for controllers outside PiPlayer (part B, §13.8): a content provider tha
   7. the placeholder (§13.4).
 - An album's cover is the first of: its own cover; the decided covers of its songs that are not empty, in the order of
   the songs by disc, track and file name, each tried in turn, so that one whose file is gone or cut short gives way to
-  the next; the embedded picture or system thumbnail of one of its songs: the first by disc, track and file name among
-  the songs whose picture the tag pass found, then among the unread ones, then among the rest; the lazy Cover Art
+  the next; the embedded picture of the representative song; `cover.jpg` from any granted folder that contains a
+  member of the album, in disc, track and file name order; the representative song's system thumbnail; the lazy Cover Art
   Archive cover of the album's release, the release of its first song by disc, track and file name whose release is an
   MBID (decided or from the tags, as for a song), only while online lookups are on; the placeholder. A song's own cover stands for that song only, never for its album. Hidden files (§3.5) may
   stand for an album too: their pictures, decided covers and releases are the album's all the same. An artist's albums,
-  though, are exactly those of the artist page, with its rule for hidden files.
+  though, are exactly those of the artist page, with its rule for hidden files. The representative song is the
+  first by disc, track and file name among songs with a known picture, then among unread songs, then among the rest.
 - An artist's cover is the cover of one of their albums by the album rule above without its Cover Art Archive step,
   taken in the artist page's order (the album's year, then its title, over all its songs, so that a compilation sorts by
   its own year): the first with an own cover, otherwise the first with a decided cover, otherwise the first with an
@@ -1101,9 +1102,9 @@ Covers for controllers outside PiPlayer (part B, §13.8): a content provider tha
 - Media3 reads the picture rather than `MediaMetadataRetriever`, because the platform's retriever takes the first picture
   of an MP3 even when it is a back cover, and because what lists show then matches what playback reads. The extractors
   run in Java in PiPlayer's process: a malformed file fails with an exception, not a crash.
-- A picture in the album folder (`cover.jpg`) through a folder grant comes with folder access in v1.x; until then folder
-  images reach PiPlayer only through the system thumbnail. Covers from Cover Art Archive come with identification (M3):
-  saved with a decision (step 3) or loaded lazily (step 6, §13.3).
+- For artists, granted folder images follow local own, decided and embedded artwork and precede the system thumbnails.
+  A missing or unreadable image lets the loader try the next source. Cover Art Archive images are saved with a decision
+  (step 3) or loaded lazily (step 6, §13.3).
 - A file opened from another app is not in the library: Now Playing shows the picture the player read from it, as before
   (playback.md §5.2).
 
@@ -1218,6 +1219,10 @@ Covers for controllers outside PiPlayer (part B, §13.8): a content provider tha
   until its own cover is loaded, never the previous one.
 - Covers are decorative and have no label (playback.md §3.8).
 
+- Album rows, tiles and pages offer **Save cover.jpg**. The app saves the album's current image as JPEG in an actual
+  member folder with explicit write access from **Settings > Library folders**. With several writable folders, choose
+  one. An existing `cover.jpg`, including a case variant, stays in place.
+
 ### 13.6 The session
 
 - The session shows the current library song's cover by the order of §13.1, as JPEG bytes from the loader, and never the
@@ -1229,6 +1234,7 @@ Covers for controllers outside PiPlayer (part B, §13.8): a content provider tha
   cover shows none. A file opened from another app keeps the stream's picture. The service looks again at each change of
   the current item, of own covers, of decided values and of online lookups (`SessionCovers`); a look that fails (a
   database that cannot be read) leaves the picture shown as it is.
+- Folder artwork also reloads after in-app grant changes, a successful export, library changes and a return to the app.
 - Since part B the playing library song's metadata also carries its cover URI (§13.8.6) next to the picture. Items of
   the queue carry no artwork.
 
@@ -1285,8 +1291,8 @@ once a second.
 - Songs, albums and artists of the library tree, in browse results, items and search results, and the playing library
   song in the session (§13.8.6). A song's URI names the song, an album's the album and an artist's the artist; each
   serves the cover that §13.1 gives that subject in the app.
-- Not the four tabs, the buckets, nor folders: a folder has no cover source of its own until folder access (cover.jpg)
-  comes in v1.x, and a controller's own folder icon tells a folder from an album better than one song's picture would.
+- The four tabs, the buckets and folders use the controller's navigation icons. A nearby `cover.jpg` is artwork
+  for songs, albums and artists.
 - Not files opened from another app: they are not in the library.
 
 #### 13.8.2 The URI

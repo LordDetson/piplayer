@@ -7,6 +7,7 @@ import io.github.lorddetson.piplayer.library.db.BatchEntity
 import io.github.lorddetson.piplayer.library.db.LibraryAccess
 import io.github.lorddetson.piplayer.library.identity.Hex
 import io.github.lorddetson.piplayer.library.identity.Place
+import io.github.lorddetson.piplayer.library.values.Decided
 import io.github.lorddetson.piplayer.library.values.DecidedField
 import io.github.lorddetson.piplayer.library.values.DecisionKind
 import io.github.lorddetson.piplayer.library.values.DecisionResolver
@@ -15,6 +16,7 @@ import io.github.lorddetson.piplayer.settings.TagWritingOptions
 import io.github.lorddetson.piplayer.tagging.TagArtwork
 import io.github.lorddetson.piplayer.tagging.TagReport
 import io.github.lorddetson.piplayer.tagging.TagTarget
+import io.github.lorddetson.piplayer.tagging.fingerprints
 import io.github.lorddetson.piplayer.userdata.AppliedChangeEntity
 import io.github.lorddetson.piplayer.userdata.BatchDecisionTrackRow
 import io.github.lorddetson.piplayer.userdata.Decisions
@@ -23,6 +25,7 @@ import io.github.lorddetson.piplayer.userdata.UserDatabase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 
 internal data class TagFileSelection(val values: Map<DecidedField, String?>, val frontCovers: List<TagArtwork>?) {
     fun diff(
@@ -36,12 +39,34 @@ internal data class TagFileSelection(val values: Map<DecidedField, String?>, val
     }
 }
 
+internal class BatchTagApproval(
+    private val selection: TagFileSelection,
+    private val winners: Map<DecidedField, Decided>,
+    private val options: TagWritingOptions,
+) {
+    fun revision(): String {
+        val values = winners.entries.sortedBy { it.key.code }.map { (field, decision) ->
+            listOf(field.code.toString(), decision.decisionId.toString(), decision.value)
+        }
+        val covers = selection.frontCovers.orEmpty().fingerprints()
+        return Hex.text(sha256(Json.encodeToString(values + listOf(covers)).byteInputStream()))
+    }
+
+    fun diff(report: TagReport): TagDiff {
+        val remaining = report.legacyId3?.otherProperties.takeIf { options.id3v1 == Id3v1WritePolicy.REMOVE }
+        return selection.diff(report.writeFormat(), report.properties, remaining)
+    }
+}
+
 internal class TagApplyPlans(
     private val library: LibraryAccess,
     private val user: UserDatabase,
     private val loadCover: suspend (Long, TagCoverPreset) -> TagArtwork? = { _, _ -> null },
 ) {
-    suspend fun diff(item: TagApplyItem, options: TagWritingOptions = TagWritingOptions()): ((TagReport) -> TagDiff)? {
+    suspend fun diff(item: TagApplyItem, options: TagWritingOptions = TagWritingOptions()): ((TagReport) -> TagDiff)? =
+        approval(item, options)?.let { it::diff }
+
+    suspend fun approval(item: TagApplyItem, options: TagWritingOptions): BatchTagApproval? {
         val uuid = Hex.mbidBytes(item.planId) ?: return null
         val selected = user.decisions().decision(item.decisionId) ?: return null
         if (!selected.batchUuid.contentEquals(uuid) || selected.undoneAt != null) return null
@@ -50,13 +75,9 @@ internal class TagApplyPlans(
             decision.row.batchUuid.contentEquals(uuid) && decision.row.id <= item.decisionId && decision.row.undoneAt == null &&
                 (decision.values.kind == DecisionKind.APPLY || decision.values.kind == DecisionKind.EDIT)
         }.mapTo(HashSet()) { it.row.id }
-        val desired = DecisionResolver.resolve(stored.map { it.values })
-            .filterValues { it.decisionId in approved }.mapValues { it.value.value }
-        val selection = selection(desired, options.cover) ?: return null
-        return { report ->
-            val remaining = report.legacyId3?.otherProperties.takeIf { options.id3v1 == Id3v1WritePolicy.REMOVE }
-            selection.diff(report.writeFormat(), report.properties, remaining)
-        }
+        val winners = DecisionResolver.resolve(stored.map { it.values }).filterValues { it.decisionId in approved }
+        val selection = selection(winners.mapValues { it.value.value }, options.cover) ?: return null
+        return BatchTagApproval(selection, winners, options)
     }
 
     suspend fun selection(values: Map<DecidedField, String?>, preset: TagCoverPreset): TagFileSelection? {

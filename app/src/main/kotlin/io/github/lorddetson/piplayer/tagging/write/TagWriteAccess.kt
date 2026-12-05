@@ -14,8 +14,15 @@ import java.io.FileNotFoundException
 
 /** Keeps the write pipeline independent of how access was obtained. The caller owns the returned descriptor. */
 internal interface TagWriteAccess {
+    val backgroundApproval: String? get() = null
     fun requestAccess(files: List<Uri>): IntentSender?
     fun openForWrite(file: Uri): ParcelFileDescriptor
+    fun openForBackgroundRead(file: Uri): ParcelFileDescriptor = throw SecurityException("No background read access")
+    suspend fun openForBackgroundWrite(file: Uri): ParcelFileDescriptor = throw SecurityException("No background write access")
+    suspend fun authorizeBackgroundWrite(file: Uri, journal: suspend () -> Unit, truncate: () -> Unit): Unit =
+        throw SecurityException("No background write approval")
+    suspend fun authorizeBackgroundVerification(file: Uri, action: suspend () -> Unit): Unit =
+        throw SecurityException("No background write approval")
     suspend fun onVerified(file: Uri) = Unit
 }
 

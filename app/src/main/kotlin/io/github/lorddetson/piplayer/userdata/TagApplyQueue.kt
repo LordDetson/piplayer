@@ -85,6 +85,12 @@ interface TagApplyDao {
     )
     suspend fun attachWrite(planId: String, fileId: Long, writeId: Long): Int
 
+    @Query(
+        "UPDATE tag_apply_item SET write_id = NULL " +
+            "WHERE plan_id = :planId AND file_id = :fileId AND result = 'queued' AND write_id = :writeId",
+    )
+    suspend fun detachWrite(planId: String, fileId: Long, writeId: Long): Int
+
     @Query("SELECT * FROM tag_apply_item WHERE write_id = :writeId AND result = 'queued'")
     suspend fun queuedForWrite(writeId: Long): TagApplyItem?
 

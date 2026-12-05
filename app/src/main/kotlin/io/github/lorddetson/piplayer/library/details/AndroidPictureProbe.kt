@@ -7,6 +7,7 @@ import android.util.Size
 import kotlin.math.roundToInt
 import androidx.core.net.toUri
 import io.github.lorddetson.piplayer.covers.CoverStep
+import io.github.lorddetson.piplayer.covers.BitmapCodec
 import io.github.lorddetson.piplayer.covers.Covers
 import io.github.lorddetson.piplayer.covers.EmbeddedPictures
 import kotlinx.coroutines.CancellationException
@@ -88,6 +89,15 @@ class AndroidPictureProbe(context: Context) : PictureProbe {
             true
         }
     } ?: false
+
+    override suspend fun folder(step: CoverStep.Folder): CoverDetail? = Covers.folders(app).read(step.folder) { bytes ->
+        var detail: CoverDetail? = null
+        val image = BitmapCodec.decode(bytes, THUMBNAIL_PX) { width, height ->
+            detail = CoverDetail(CoverSource.FOLDER, width, height, bytes.size.toLong())
+        }
+        image?.recycle()
+        if (image == null) null else detail
+    }
 
     /**
      * Whether the lazy Cover Art Archive [step] has a picture, loaded by the loader as the header's cover loads it: from its

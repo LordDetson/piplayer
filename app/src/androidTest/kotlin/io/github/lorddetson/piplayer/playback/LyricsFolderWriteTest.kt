@@ -60,6 +60,24 @@ class LyricsFolderWriteTest {
     }
 
     @Test
+    fun backgroundOwnershipNeedsLiveModesAndTheSameGenerationAfterReopening() = runBlocking<Unit> {
+        documents.modes[uri.toString()] = READ or WRITE
+        assertThat(folders.writableTrees()).isEmpty()
+        assertThat(folders.grantWrite(uri, OFFERED, uri)).isTrue()
+        val first = requireNotNull(folders.writableGrants()[selection])
+        val reopened = LyricsFolderGrants(TestFiles.targetContext, file, documents)
+        assertThat(reopened.writableTrees()).containsExactly(selection)
+        assertThat(reopened.withWriteGrant(selection, first) { "same" }).isEqualTo("same")
+        assertThat(documents.created).isEmpty()
+
+        documents.modes[uri.toString()] = READ
+        assertThat(reopened.withWriteGrant<String>(selection, first) { error("No live write grant") }).isNull()
+        assertThat(reopened.grantWrite(uri, OFFERED, uri)).isTrue()
+        assertThat(reopened.writableGrants()[selection]).isNotEqualTo(first)
+        assertThat(reopened.withWriteGrant<String>(selection, first) { error("Stale generation") }).isNull()
+    }
+
+    @Test
     fun wrongPathsOrVolumesMissingFlagsAndDeniedTakeKeepTheOldReadGrant() = runBlocking<Unit> {
         val child = DocumentsContract.buildDocumentUriUsingTree(uri, selection.documentId)
         for (invalid in listOf(treeUri("ABCD-1234:$path/Nested"), treeUri("1234-ABCD:$path"), child)) {

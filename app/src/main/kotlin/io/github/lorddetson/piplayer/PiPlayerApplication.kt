@@ -17,6 +17,7 @@ import io.github.lorddetson.piplayer.net.UserAgent
 import io.github.lorddetson.piplayer.notifications.BatchNotifier
 import io.github.lorddetson.piplayer.notifications.TagWriteNotifications
 import io.github.lorddetson.piplayer.tagging.write.BatchTagApply
+import io.github.lorddetson.piplayer.tagging.write.BackgroundTagApply
 import io.github.lorddetson.piplayer.userdata.TagApplyQueue
 import io.github.lorddetson.piplayer.settings.DataStoreOnlineGate
 import io.github.lorddetson.piplayer.settings.AppLanguageSettings
@@ -73,6 +74,10 @@ class PiPlayerApplication : Application() {
     internal val batchTagApply by lazy {
         ProcessRole.current(this).requireMain("The foreground batch apply")
         BatchTagApply(this)
+    }
+    internal val backgroundTagApply by lazy {
+        ProcessRole.current(this).requireMain("The background batch apply")
+        BackgroundTagApply(this)
     }
 
     /**
@@ -136,6 +141,7 @@ class PiPlayerApplication : Application() {
             val app = this
             thread(name = "batch-resume", priority = Thread.MIN_PRIORITY) {
                 runCatching { kotlinx.coroutines.runBlocking { io.github.lorddetson.piplayer.identification.batch.BatchResume.resume(app) } }
+                runCatching { runBlocking { app.backgroundTagApply.reconcile() } }
                 runCatching {
                     kotlinx.coroutines.runBlocking {
                         val userDatabase = UserData.database(app)

@@ -14,6 +14,14 @@ sealed interface CoverRequest {
 /** A release by its MBID, with its release group's when known: what the lazy Cover Art Archive step asks for (TI §5.2). */
 data class CoverRelease(val release: String, val releaseGroup: String? = null)
 
+/** An actual folder of library audio files, in the spelling used by the local storage provider. */
+data class CoverFolder(val volume: String, val relativePath: String, internal val memberIds: Map<String, Long?>) {
+    val memberNames: Set<String> get() = memberIds.keys
+
+    constructor(volume: String, relativePath: String, memberNames: Set<String>) :
+        this(volume, relativePath, memberNames.associateWith { null })
+}
+
 /**
  * A file of the library as covers need it: what opens it, what changes when it changes, and [embedded], the tag pass's
  * answer whether it holds a picture (null while unread). [identityId] is its track identity, [albumKey] its album.
@@ -32,6 +40,7 @@ data class CoverFile(
     val contentKey: String? = null,
     val decidedCover: Long? = null,
     val release: CoverRelease? = null,
+    val folder: CoverFolder? = null,
 )
 
 /**
@@ -65,6 +74,11 @@ sealed interface CoverStep {
         override val key: String get() = "embedded/${file.fileId}/${file.size}/${file.mtime}"
     }
 
+    /** A cover.jpg in a granted folder containing the requested song or an actual member of the album. */
+    data class Folder(val folder: CoverFolder) : CoverStep {
+        override val key: String get() = "folder/${folder.volume}/${folder.relativePath}"
+    }
+
     /** The system thumbnail of [file]. */
     data class Thumbnail(val file: CoverFile) : CoverStep {
         override val key: String get() = "thumbnail/${file.fileId}/${file.size}/${file.mtime}"
@@ -83,6 +97,9 @@ interface CoverFacts {
 
     /** The song that stands for the album [albumKey] (docs/library.md §13.1), or null when the album has none. */
     suspend fun albumFile(albumKey: String): CoverFile?
+
+    /** Actual folders of the album's members, by disc, track and file name. */
+    suspend fun albumFolders(albumKey: String): List<CoverFolder> = emptyList()
 
     /** The albums of the artist [artistKey] in the artist page's order. */
     suspend fun artistAlbums(artistKey: String): List<ArtistAlbum>
@@ -130,15 +147,16 @@ object CoverPlan {
         own: OwnCoverIndex,
         saved: SavedCoverIndex = SavedCoverIndex.NONE,
         online: Boolean = false,
+        folderAllowed: ((CoverFolder) -> Boolean)? = { true },
     ): List<CoverStep> = when (request) {
         is CoverRequest.Track -> facts.file(request.fileId)?.let { file ->
             listOfNotNull(
                 file.identityId?.let(own::track)?.let(CoverStep::Own),
                 file.albumKey?.let(own::album)?.let(CoverStep::Own),
-            ) + song(file, saved, online)
+            ) + song(file, saved, online, folderAllowed)
         }.orEmpty()
-        is CoverRequest.Album -> album(request.key, facts, own, saved, online)
-        is CoverRequest.Artist -> artist(request.key, facts, own, saved, online)
+        is CoverRequest.Album -> album(request.key, facts, own, saved, online, folderAllowed)
+        is CoverRequest.Artist -> artist(request.key, facts, own, saved, online, folderAllowed)
     }
 
     /**
@@ -147,42 +165,84 @@ object CoverPlan {
      * image), each album once; then, while online, the Cover Art Archive step of the first album with a release MBID,
      * so that it never replaces a local picture of another album.
      */
-    private suspend fun artist(key: String, facts: CoverFacts, own: OwnCoverIndex, saved: SavedCoverIndex, online: Boolean): List<CoverStep> {
+    private suspend fun artist(
+        key: String,
+        facts: CoverFacts,
+        own: OwnCoverIndex,
+        saved: SavedCoverIndex,
+        online: Boolean,
+        folderAllowed: ((CoverFolder) -> Boolean)?,
+    ): List<CoverStep> {
         val albums = facts.artistAlbums(key)
-        if (albums.isEmpty()) return facts.artistFile(key)?.let { song(it, saved, online) }.orEmpty()
+        if (albums.isEmpty()) return facts.artistFile(key)?.let { song(it, saved, online, folderAllowed) }.orEmpty()
         val chosen = listOfNotNull(
             albums.firstOrNull { own.album(it.key) != null },
             albums.firstOrNull { it.decided },
             albums.firstOrNull { it.embedded },
             albums.first(),
         ).distinct()
-        val local = chosen.flatMap { albumLocal(it.key, facts, own, saved) }.distinct()
+        val local = chosen.flatMap { albumLocal(it.key, facts, own, saved, folderAllowed = null) }.distinct()
+        val adjacent = if (folderAllowed == null) emptyList() else albums.flatMap { folders(it.key, facts, folderAllowed) }.distinct()
+        val pictures = if (adjacent.isEmpty()) local else {
+            val (thumbnails, stronger) = local.partition { it is CoverStep.Thumbnail }
+            stronger + adjacent + thumbnails
+        }
         // The releases are read only while they can be used, and only until one is an MBID.
         val release = if (online) albums.filter { it.release }.firstNotNullOfOrNull { firstCaa(facts.albumReleases(it.key)) } else null
-        return local + listOfNotNull(release)
+        return pictures + listOfNotNull(release)
     }
 
     /**
      * An album's own cover, its decided covers, the pictures of the song that stands for it, then its release on Cover
      * Art Archive; a song's own cover never stands for it.
      */
-    private suspend fun album(key: String, facts: CoverFacts, own: OwnCoverIndex, saved: SavedCoverIndex, online: Boolean): List<CoverStep> =
-        albumLocal(key, facts, own, saved) +
+    private suspend fun album(
+        key: String,
+        facts: CoverFacts,
+        own: OwnCoverIndex,
+        saved: SavedCoverIndex,
+        online: Boolean,
+        folderAllowed: ((CoverFolder) -> Boolean)?,
+    ): List<CoverStep> =
+        albumLocal(key, facts, own, saved, folderAllowed) +
             // The releases are read only while they can be used.
             listOfNotNull(if (online) firstCaa(facts.albumReleases(key)) else null)
 
     /** An album's own cover, each of its decided covers in turn, then the pictures of the song that stands for it. */
-    private suspend fun albumLocal(key: String, facts: CoverFacts, own: OwnCoverIndex, saved: SavedCoverIndex): List<CoverStep> =
-        listOfNotNull(own.album(key)?.let(CoverStep::Own)) +
+    private suspend fun albumLocal(
+        key: String,
+        facts: CoverFacts,
+        own: OwnCoverIndex,
+        saved: SavedCoverIndex,
+        folderAllowed: ((CoverFolder) -> Boolean)?,
+    ): List<CoverStep> {
+        val file = facts.albumFile(key)
+        return listOfNotNull(own.album(key)?.let(CoverStep::Own)) +
             facts.albumDecidedCovers(key).mapNotNull { saved(it, saved) } +
-            facts.albumFile(key)?.let(::fromFile).orEmpty()
+            listOfNotNull(file?.let(::embedded)) +
+            (if (folderAllowed == null) emptyList() else folders(key, facts, folderAllowed)) +
+            listOfNotNull(file?.let(CoverStep::Thumbnail))
+    }
+
+    private suspend fun folders(key: String, facts: CoverFacts, allowed: (CoverFolder) -> Boolean): List<CoverStep.Folder> =
+        facts.albumFolders(key).filter(allowed).map(CoverStep::Folder)
 
     /** The Cover Art Archive step of the first of [releases] that is an MBID. */
     private fun firstCaa(releases: List<CoverRelease>): CoverStep? = releases.firstNotNullOfOrNull(::caa)
 
     /** A song's steps after its own covers: its decided cover, its file's pictures, then its release on Cover Art Archive. */
-    private suspend fun song(file: CoverFile, saved: SavedCoverIndex, online: Boolean): List<CoverStep> =
-        listOfNotNull(saved(file.decidedCover, saved)) + fromFile(file) + listOfNotNull(if (online) caa(file.release) else null)
+    private suspend fun song(
+        file: CoverFile,
+        saved: SavedCoverIndex,
+        online: Boolean,
+        folderAllowed: ((CoverFolder) -> Boolean)?,
+    ): List<CoverStep> = listOfNotNull(
+        saved(file.decidedCover, saved),
+        embedded(file),
+        folderAllowed?.let { allowed -> file.folder?.takeIf(allowed)?.let(CoverStep::Folder) },
+        CoverStep.Thumbnail(file),
+        if (online) caa(file.release) else null,
+    )
 
     /** The decided cover [id] while its row names a file. */
     private suspend fun saved(id: Long?, saved: SavedCoverIndex): CoverStep? =
@@ -194,7 +254,6 @@ object CoverPlan {
         return CoverStep.Caa(CoverRelease(id, release.releaseGroup?.let(MusicBrainzClient::plainMbid)))
     }
 
-    /** The embedded picture, unless the tag pass found none, then the system thumbnail. */
-    private fun fromFile(file: CoverFile): List<CoverStep> =
-        if (file.embedded == false) listOf(CoverStep.Thumbnail(file)) else listOf(CoverStep.Embedded(file), CoverStep.Thumbnail(file))
+    /** Skip the embedded step if the tag pass found no picture. */
+    private fun embedded(file: CoverFile): CoverStep? = file.takeUnless { it.embedded == false }?.let(CoverStep::Embedded)
 }

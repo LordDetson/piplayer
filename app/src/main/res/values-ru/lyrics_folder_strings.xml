@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="lyrics_folder_title">Папки с текстами песен</string>
-    <string name="lyrics_folder_summary">Выберите папки, чтобы читать файлы .lrc рядом с музыкой. При проверке записи приложение создаёт и удаляет временный файл в выбранной папке.</string>
+    <string name="lyrics_folder_summary">Выберите папки, чтобы читать файлы .lrc рядом с музыкой. Для фоновой записи тегов разрешите запись в папку. При проверке приложение создаёт и удаляет временный файл в выбранной папке.</string>
     <string name="lyrics_folder_grant">Разрешить доступ к текстам</string>
     <string name="lyrics_folder_location">%1$s · %2$s</string>
     <string name="lyrics_folder_available">Доступна</string>

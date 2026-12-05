@@ -1,5 +1,7 @@
 package io.github.lorddetson.piplayer.tagging.write
 
+import android.net.Uri
+import io.github.lorddetson.piplayer.playback.lyrics.SidecarPaths
 import java.io.Closeable
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -40,12 +42,12 @@ internal class TagWriteGate {
         }
     }
 
-    fun tryWrite(uri: String): Closeable? = lock.withLock {
-        val key = keyOf(uri)
-        if (!canWrite(key)) return@withLock null
-        writers.add(key)
+    fun tryWrite(uri: String, document: String? = null): Closeable? = lock.withLock {
+        val keys = setOfNotNull(keyOf(uri), document?.let(::keyOf))
+        if (!keys.all(::canWrite)) return@withLock null
+        writers.addAll(keys)
         lease {
-            writers.remove(key)
+            writers.removeAll(keys)
             released.signalAll()
             availability.value++
         }
@@ -57,14 +59,40 @@ internal class TagWriteGate {
         availability.first { lock.withLock { keys.any(::canWrite) } }
     }
 
+    suspend fun awaitAnyDocumentWritable(uris: List<Pair<String, String>>) {
+        require(uris.isNotEmpty())
+        val keys = uris.map { (media, doc) -> keyOf(media) to keyOf(doc) }
+        availability.first { lock.withLock { keys.any { (media, doc) -> canWrite(media) && canWrite(doc) } } }
+    }
+
     private fun canWrite(key: String) = key !in reserved && key !in readers && key !in writers
 
     // MediaStore uses one external database for shared storage. Playback also sees its synthetic collection URI.
     private fun keyOf(uri: String): String {
-        val (volume, row) = MEDIA_STORE_AUDIO.matchEntire(uri)?.destructured ?: return uri
-        val id = row.toLongOrNull() ?: return uri
-        val collection = if (volume == "internal") volume else "external"
-        return "content://media/$collection/audio/media/$id"
+        val media = MEDIA_STORE_ITEM.matchEntire(uri)
+        if (media != null) {
+            val (volume, row) = media.destructured
+            val id = row.toLongOrNull() ?: return uri
+            val collection = if (volume == "internal") volume else "external"
+            return "content://media/$collection/audio/media/$id"
+        }
+        if (uri.startsWith(EXTERNAL_DOCUMENTS) || uri.startsWith(MEDIA_DOCUMENTS)) {
+            val parts = Uri.parse(uri).pathSegments
+            val id = when {
+                parts.size == 2 && parts[0] == "document" -> parts[1]
+                parts.size == 4 && parts[0] == "tree" && parts[2] == "document" -> parts[3]
+                else -> return uri
+            }
+            if (uri.startsWith(EXTERNAL_DOCUMENTS)) {
+                val location = SidecarPaths.tree(id) ?: return uri
+                return "storage:${location.volume}:${location.segments.joinToString("/")}"
+            }
+            if (id.startsWith("audio:")) {
+                val row = id.removePrefix("audio:").toLongOrNull() ?: return uri
+                return "content://media/external/audio/media/$row"
+            }
+        }
+        return uri
     }
 
     private fun lease(release: () -> Unit): Closeable = object : Closeable {
@@ -79,6 +107,8 @@ internal class TagWriteGate {
     }
 
     private companion object {
-        val MEDIA_STORE_AUDIO = Regex("""content://media/([a-zA-Z0-9_-]+)/audio/media/([0-9]+)(?:[?#].*)?""")
+        const val EXTERNAL_DOCUMENTS = "content://com.android.externalstorage.documents/"
+        const val MEDIA_DOCUMENTS = "content://com.android.providers.media.documents/"
+        val MEDIA_STORE_ITEM = Regex("""content://media/([a-zA-Z0-9_-]+)/(?:audio/media|file)/([0-9]+)(?:[?#].*)?""")
     }
 }

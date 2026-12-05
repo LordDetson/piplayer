@@ -112,6 +112,23 @@ class LibraryCoverFactsTest {
     }
 
     @Test
+    fun allActualAlbumFoldersAreKeptInTrackOrderRegardlessOfTheCoverStandIn() = runBlocking<Unit> {
+        // The album's first two tracks share a folder; the third one is on another disc.
+        val rows = index.volume().rows
+        index.volume().rows = rows.map {
+            if (it.mediaStoreId == 3L) row(3, "Three", path = "Music/Ann/Old/CD 2/", name = "03.mp3", artist = "Ann",
+                album = "Old", year = 1990, trackNumber = 3, generation = 100) else it
+        }
+        Library.sync(context).sync()
+        embedded(3, true)
+        val song = facts.file(fileId(3))!!
+
+        assertThat(facts.albumFile(albumKey(1))?.fileId).isEqualTo(song.fileId)
+        assertThat(facts.albumFolders(albumKey(1)).map { it.relativePath }).containsExactly("Music/Ann/Old/", "Music/Ann/Old/CD 2/")
+        assertThat(song.folder?.memberNames).containsExactly("03.mp3")
+    }
+
+    @Test
     fun anArtistsAlbumsComeByYearWithTheirPictures() = runBlocking<Unit> {
         embedded(4, true)
         val ann = DisplayArtists.keyOf("Ann")

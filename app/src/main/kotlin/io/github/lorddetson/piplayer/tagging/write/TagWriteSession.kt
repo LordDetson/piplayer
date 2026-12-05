@@ -4,6 +4,7 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.system.ErrnoException
 import android.system.Os
+import android.system.OsConstants
 import android.system.StructStat
 import android.util.Log
 import io.github.lorddetson.piplayer.library.identity.Hex
@@ -23,11 +24,15 @@ import io.github.lorddetson.piplayer.userdata.TagBackupEntity
 import io.github.lorddetson.piplayer.userdata.TagWriteJournal
 import java.io.DataInputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.IOException
 import java.security.MessageDigest
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -164,7 +169,16 @@ internal class TagWriteSession(
         item: TagApplyItem,
         id3v1Policy: Id3v1WritePolicy,
         diff: (TagReport) -> TagDiff,
-    ): QueuedTagWrite = prepare(target, undoOf = null, item, id3v1Policy = id3v1Policy, diff = diff)
+    ): QueuedTagWrite = prepareForApply(target, item, id3v1Policy, backgroundAccess = null, diff)
+
+    suspend fun prepareForApply(
+        target: TagWriteTarget,
+        item: TagApplyItem,
+        id3v1Policy: Id3v1WritePolicy,
+        backgroundAccess: TagWriteAccess?,
+        diff: (TagReport) -> TagDiff,
+    ): QueuedTagWrite =
+        prepare(target, undoOf = null, item, id3v1Policy = id3v1Policy, backgroundAccess = backgroundAccess, diff = diff)
 
     private suspend fun prepare(
         target: TagWriteTarget,
@@ -173,10 +187,14 @@ internal class TagWriteSession(
         inspectFrontCovers: Boolean = false,
         id3v1Policy: Id3v1WritePolicy = Id3v1WritePolicy.UPDATE_IF_PRESENT,
         verifyId3v2: Boolean = false,
+        backgroundAccess: TagWriteAccess? = null,
         diff: (TagReport) -> TagDiff?,
     ): QueuedTagWrite = withContext(Dispatchers.IO) {
+        val backgroundApproval = backgroundAccess?.let {
+            it.backgroundApproval?.takeIf(String::isNotBlank) ?: throw SecurityException("No background write approval")
+        }
         val result = preparation.prepare(
-            target.taggerTarget, { openForRead(target.uri) }, target.displayName, target.contentKey,
+            target.taggerTarget, { openOriginal(target.uri, backgroundAccess) }, target.displayName, target.contentKey,
             inspectFrontCovers, id3v1Policy, verifyId3v2, diff,
         )
         if (result is PreparationFailure) return@withContext QueuedTagWrite.Skipped(result)
@@ -214,6 +232,8 @@ internal class TagWriteSession(
                     legacyId3Change = copy.legacyId3Change,
                     id3v2Changes = copy.id3v2Changes,
                     writtenPartHashes = writtenPartHashes(copy),
+                    background = backgroundAccess != null,
+                    backgroundApproval = backgroundApproval,
                 ).encode(),
                 createdAt = at,
             )
@@ -258,43 +278,82 @@ internal class TagWriteSession(
         }
     }
 
-    suspend fun write(id: Long, target: TagWriteTarget, consent: Boolean): WriteBackResult = writing.withLock {
+    suspend fun write(
+        id: Long,
+        target: TagWriteTarget,
+        consent: Boolean,
+        backgroundAccess: TagWriteAccess? = null,
+    ): WriteBackResult = writing.withLock {
         withContext(Dispatchers.IO) {
             if (!consent) return@withContext WriteBackResult.NEEDS_CONSENT
             val entry = journal.entry(id) ?: return@withContext WriteBackResult.JOURNAL_CHANGED
             if (!entry.matches(target)) return@withContext WriteBackResult.SOURCE_CHANGED
-            if (entry.state == "verified") return@withContext WriteBackResult.VERIFIED
             val copy = File(copies, entry.copyPath)
             try {
-                if (copy.canonicalFile.parentFile != copies.canonicalFile) return@withContext WriteBackResult.INVALID_COPY
                 val record = TagWriteRecord.decode(entry.diff) ?: return@withContext WriteBackResult.INVALID_COPY
+                if (record.background != (backgroundAccess != null)) return@withContext WriteBackResult.NEEDS_CONSENT
+                if (record.background && (record.backgroundApproval.isNullOrBlank() ||
+                        record.backgroundApproval != backgroundAccess?.backgroundApproval)
+                ) return@withContext WriteBackResult.NEEDS_CONSENT
+                if (entry.state == "verified") return@withContext WriteBackResult.VERIFIED
+                if (record.background && entry.state !in BACKGROUND_WRITE_STATES) return@withContext WriteBackResult.JOURNAL_CHANGED
+                if (copy.canonicalFile.parentFile != copies.canonicalFile) return@withContext WriteBackResult.INVALID_COPY
                 if (record.undoOf != null && undoable(record.undoOf, target) == null) {
                     return@withContext WriteBackResult.JOURNAL_CHANGED
                 }
                 var recovering = entry.state != "pending"
+                val recoverCompleted = record.background && recovering
+                var restoreFailedState = recoverCompleted && entry.state == "failed"
                 var verifiedRead: VerifiedTagRead? = null
                 val refreshLibrary = onLibraryWrite != null && target.taggerTarget is TagTarget.LibraryFile
                 TagWriteBack(
                     journal = object : TagWriteBack.Journal {
-                        override suspend fun streamed() = journal.streamed(id)
-                        override suspend fun verified(stamp: Stamp) =
+                        // Keep the background entry recoverable until both final transitions can run under live approval.
+                        override suspend fun streamed(): Boolean = backgroundAccess != null || markStreamed()
+
+                        private suspend fun markStreamed(): Boolean {
+                            if (restoreFailedState) {
+                                if (!journal.beginStreaming(id)) return false
+                                restoreFailedState = false
+                            }
+                            return journal.streamed(id)
+                        }
+
+                        override suspend fun verified(stamp: Stamp) = finishAuthorized {
                             journal.verified(
                                 id, stamp.size, stamp.modifiedMs, System.currentTimeMillis(), record.undoOf, record.writtenPartHashes,
                                 refreshLibrary = refreshLibrary,
                             )
-                        override suspend fun failed() = journal.failed(id)
-                    },
-                    stream = {
-                        if (!sourceCanBeReplaced(target, record, copy, recovering)) throw SourceChanged()
-                        if (!journal.beginStreaming(id)) throw JournalChanged()
-                        recovering = true
-                        ParcelFileDescriptor.AutoCloseOutputStream(access.openForWrite(target.uri)).use { output ->
-                            copy.inputStream().use { it.copyTo(output) }
-                            output.fd.sync()
+                        }
+
+                        override suspend fun failed() = finishAuthorized { journal.failed(id) }
+
+                        private suspend fun finishAuthorized(action: suspend () -> Boolean): Boolean {
+                            if (backgroundAccess == null) return action()
+                            var committed = false
+                            backgroundAccess.authorizeBackgroundVerification(target.uri) {
+                                if (!markStreamed() || !action()) throw JournalChanged()
+                                committed = true
+                            }
+                            return committed
                         }
                     },
-                    verify = { verifyOriginal(target, entry, record).also { verifiedRead = it }?.stamp },
-                ).run(copy, entry.copySize, entry.copySha256, consent).also { result ->
+                    stream = {
+                        if (backgroundAccess == null) {
+                            if (!sourceCanBeReplaced(target, record, copy, recovering)) throw SourceChanged()
+                            if (!journal.beginStreaming(id)) throw JournalChanged()
+                            ParcelFileDescriptor.AutoCloseOutputStream(access.openForWrite(target.uri)).use { output ->
+                                copy.inputStream().use { it.copyTo(output) }
+                                output.fd.sync()
+                            }
+                        } else {
+                            streamToBackground(id, target.uri, record, copy, recovering, backgroundAccess)
+                            restoreFailedState = false
+                        }
+                        recovering = true
+                    },
+                    verify = { verifyOriginal(target, entry, record, backgroundAccess).also { verifiedRead = it }?.stamp },
+                ).run(copy, entry.copySize, entry.copySha256, consent, recoverCompleted).also { result ->
                     if (result == WriteBackResult.VERIFIED) {
                         if (refreshLibrary) {
                             try {
@@ -305,7 +364,7 @@ internal class TagWriteSession(
                                 Log.w("TagWriteSession", "The verified write is waiting for a library refresh", error)
                             }
                         }
-                        access.onVerified(target.uri)
+                        (backgroundAccess ?: access).onVerified(target.uri)
                     }
                 }
             } catch (_: SourceChanged) {
@@ -317,6 +376,73 @@ internal class TagWriteSession(
             } catch (_: IOException) {
                 // The original may be partial. Keep the working copy and journal for explicit recovery.
                 WriteBackResult.INTERRUPTED
+            }
+        }
+    }
+
+    private fun openOriginal(uri: Uri, backgroundAccess: TagWriteAccess?): ParcelFileDescriptor =
+        backgroundAccess?.openForBackgroundRead(uri) ?: openForRead(uri)
+
+    private suspend fun streamToBackground(
+        id: Long,
+        uri: Uri,
+        record: TagWriteRecord,
+        copy: File,
+        recovering: Boolean,
+        access: TagWriteAccess,
+    ) = access.openForBackgroundWrite(uri).use { descriptor ->
+        val before = stat(descriptor)
+        if (!OsConstants.S_ISREG(before.st_mode) || !before.sameFile(record) || before.st_nlink == 0L) throw SourceChanged()
+
+        val fd = descriptor.fileDescriptor
+        var markedStreaming = false
+        var truncateAttempted = false
+        try {
+            Os.lseek(fd, 0, OsConstants.SEEK_SET)
+            // These streams borrow the descriptor. The ParcelFileDescriptor owns it for the whole write.
+            FileInputStream(fd).use { input ->
+                if (!MessageDigest.isEqual(sha256(input), record.originalSha256)) {
+                    if (!recovering || before.st_size >= copy.length()) throw SourceChanged()
+                    Os.lseek(fd, 0, OsConstants.SEEK_SET)
+                    val prefix = copy.inputStream().use { expected ->
+                        isPrefix(DataInputStream(input), DataInputStream(expected), before.st_size)
+                    }
+                    if (!prefix) throw SourceChanged()
+                }
+            }
+            Os.lseek(fd, 0, OsConstants.SEEK_SET)
+            val writeContext = currentCoroutineContext()
+            access.authorizeBackgroundWrite(
+                uri,
+                journal = {
+                    writeContext.ensureActive()
+                    if (!before.sameSnapshot(stat(descriptor))) throw SourceChanged()
+                    withContext(NonCancellable) {
+                        if (!journal.beginStreaming(id)) throw JournalChanged()
+                        markedStreaming = true
+                    }
+                },
+                truncate = {
+                    writeContext.ensureActive()
+                    if (!before.sameSnapshot(stat(descriptor))) throw SourceChanged()
+                    truncateAttempted = true
+                    Os.ftruncate(fd, 0)
+                },
+            )
+            if (!truncateAttempted) throw SecurityException("The selected file was not authorized for truncation")
+            FileOutputStream(fd).use { output ->
+                copy.inputStream().use { it.copyTo(output) }
+                output.fd.sync()
+            }
+        } catch (error: ErrnoException) {
+            throw IOException(error)
+        } finally {
+            if (!recovering && markedStreaming && !truncateAttempted) {
+                try {
+                    withContext(NonCancellable) { journal.restorePendingBeforeTruncate(id) }
+                } catch (error: Exception) {
+                    Log.w("TagWriteSession", "The untouched file keeps its streaming journal marker", error)
+                }
             }
         }
     }
@@ -340,21 +466,31 @@ internal class TagWriteSession(
         }
     }
 
-    private suspend fun verifyOriginal(target: TagWriteTarget, entry: AppliedChangeEntity, record: TagWriteRecord): VerifiedTagRead? {
-        val descriptor = openForRead(target.uri)
+    private suspend fun verifyOriginal(
+        target: TagWriteTarget,
+        entry: AppliedChangeEntity,
+        record: TagWriteRecord,
+        backgroundAccess: TagWriteAccess?,
+    ): VerifiedTagRead? {
+        val descriptor = openOriginal(target.uri, backgroundAccess)
         return ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { input ->
             val info = stat(descriptor)
+            if (record.background && (!OsConstants.S_ISREG(info.st_mode) || info.st_nlink == 0L)) return null
             if (!info.sameFile(record) || info.st_size != entry.copySize) return null
             if (!MessageDigest.isEqual(sha256(input), entry.copySha256)) return null
             val result = tagger.read(
                 target.taggerTarget, descriptor, target.displayName, markLegacy = record.markedTagHash, background = true,
             ) as? TaggerResult.Replied
-            val report = result?.value?.report ?: return null
-            if (report.error != null || report.content?.key != target.contentKey ||
+            val report = result?.value?.report
+            if (report == null || report.error != null || report.content?.key != target.contentKey ||
                 !MessageDigest.isEqual(tagPropertiesHash(report.properties), entry.tagHash)
             ) {
+                // The verified copy is already installed. Leave it intact if the tagger cannot verify it now.
+                if (record.background) throw IOException("Could not verify the installed tags")
                 return null
             }
+            if (record.background && !info.sameSnapshot(stat(descriptor))) throw SourceChanged()
+            if (record.background) descriptor.fileDescriptor.sync()
             verifiedRead(descriptor, info, report)
         }
     }
@@ -391,6 +527,12 @@ internal class TagWriteSession(
     private fun StructStat.sameFile(record: TagWriteRecord): Boolean =
         st_dev == record.originalDevice && st_ino == record.originalInode
 
+    private fun StructStat.sameSnapshot(other: StructStat): Boolean =
+        st_dev == other.st_dev && st_ino == other.st_ino && st_mode == other.st_mode &&
+            st_nlink == other.st_nlink && st_size == other.st_size &&
+            st_mtim.tv_sec == other.st_mtim.tv_sec && st_mtim.tv_nsec == other.st_mtim.tv_nsec &&
+            st_ctim.tv_sec == other.st_ctim.tv_sec && st_ctim.tv_nsec == other.st_ctim.tv_nsec
+
     private fun AppliedChangeEntity.matches(target: TagWriteTarget): Boolean =
         identityId == target.identityId && volumeName == target.volume && relativePath == target.relativePath &&
             displayName == target.displayName && expectedContentKey.contentEquals(Hex.bytes(target.contentKey))
@@ -416,3 +558,4 @@ internal class TagWriteSession(
 
 internal const val FRONT_COVER = "Front Cover"
 internal const val LEGACY_ID3V1 = "ID3v1"
+private val BACKGROUND_WRITE_STATES = setOf("pending", "streaming", "streamed", "failed")

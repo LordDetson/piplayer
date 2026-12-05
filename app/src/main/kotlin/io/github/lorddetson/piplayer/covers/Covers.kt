@@ -17,6 +17,8 @@ import io.github.lorddetson.piplayer.library.db.LibraryDatabase
 import io.github.lorddetson.piplayer.library.identity.Hex
 import io.github.lorddetson.piplayer.library.identity.IdentityAttacher
 import io.github.lorddetson.piplayer.library.lists.LibraryLists
+import io.github.lorddetson.piplayer.playback.lyrics.LyricsFolderGrants
+import io.github.lorddetson.piplayer.playback.lyrics.SidecarPaths
 import io.github.lorddetson.piplayer.settings.HiddenFiles
 import io.github.lorddetson.piplayer.settings.LibrarySettings
 import io.github.lorddetson.piplayer.library.identity.LibraryTrackRefs
@@ -32,6 +34,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -56,6 +59,14 @@ class LibraryCoverFacts(
     override suspend fun file(fileId: Long): CoverFile? = read { it.library().coverFile(fileId) }?.let { cover(it) }
 
     override suspend fun albumFile(albumKey: String): CoverFile? = read { it.library().albumCoverFile(albumKey) }?.let { cover(it) }
+
+    override suspend fun albumFolders(albumKey: String): List<CoverFolder> =
+        read { it.library().albumCoverMembers(albumKey) }.mapNotNull { member ->
+            SidecarPaths.folder(member.volume, member.relativePath)?.let { it to member }
+        }.groupBy({ it.first }, { it.second }).map { (folder, members) ->
+            val path = folder.segments.joinToString("/").let { if (it.isEmpty()) it else "$it/" }
+            CoverFolder(folder.volume, path, members.associate { it.displayName to it.mediaStoreId })
+        }
 
     override suspend fun artistAlbums(artistKey: String): List<ArtistAlbum> {
         val shown = hidden()
@@ -92,6 +103,7 @@ class LibraryCoverFacts(
         contentKey = row.contentKey,
         decidedCover = row.decidedCover?.toLongOrNull(),
         release = release(row.releaseMbid, row.releaseGroupMbid),
+        folder = CoverFolder(row.volume, row.relativePath, setOf(row.displayName)),
     )
 
     private companion object {
@@ -118,6 +130,17 @@ object Covers {
 
     @Volatile
     private var coverLoader: CoverLoader<Bitmap>? = null
+
+    @Volatile
+    private var folderCovers: FolderCovers? = null
+
+    internal fun folders(context: Context): FolderCovers = folderCovers ?: synchronized(this) {
+        folderCovers ?: run {
+            val app = context.applicationContext
+            val grants = LyricsFolderGrants(app)
+            FolderCovers(grants, grants::writableTrees, AndroidFolderCoverDocuments(app)).also { folderCovers = it }
+        }
+    }
 
     fun own(context: Context): OwnCovers = ownCovers ?: synchronized(this) {
         ownCovers ?: run {
@@ -157,6 +180,7 @@ object Covers {
             val app = context.applicationContext
             val own = own(app)
             val saved = saved(app)
+            val folders = folders(app)
             val gate = (app as PiPlayerApplication).onlineGate
             val names = saved.names()
             CoverLoader(
@@ -164,7 +188,7 @@ object Covers {
                     own.load()
                     // Closed until the settings are read: a plan made before would leave out the lazy step for nothing.
                     withTimeoutOrNull(IdentificationServices.GATE_READ_TIMEOUT) { gate.awaitLoaded() }
-                    CoverPlan.of(request, facts(app), own, names, online = gate.isOpen())
+                    CoverPlan.of(request, facts(app), own, names, online = gate.isOpen(), folderAllowed = folders.readFilter())
                 },
                 sources = AndroidCoverSources(
                     app,
@@ -176,6 +200,7 @@ object Covers {
                         gate,
                         gate.open,
                     ),
+                    folderCover = { folder, size -> folders.read(folder) { BitmapCodec.decode(it, size) } },
                 ),
                 codec = BitmapCodec,
                 disk = CoverDiskCache(File(app.cacheDir, CACHE_DIR)),
@@ -190,6 +215,10 @@ object Covers {
                 },
             ).also { loader ->
                 own.onChange = loader::invalidate
+                val grantRevision = LyricsFolderGrants.revisions.value
+                scope.launch {
+                    LyricsFolderGrants.revisions.filter { it != grantRevision }.collect { reload(loader) }
+                }
                 scope.launch {
                     CoverInvalidations.of(
                         Library.status(app).map { it.revision },
@@ -204,9 +233,8 @@ object Covers {
                         },
                     )
                         .collect { change ->
-                            loader.invalidate()
                             // After the memory is emptied, so that the covers on screen load what is there now.
-                            if (change == CoverChange.RELOAD) reloads.update { it + 1 }
+                            if (change == CoverChange.RELOAD || folders.hasSelections()) reload(loader) else loader.invalidate()
                         }
                 }
                 coverLoader = loader
@@ -216,6 +244,16 @@ object Covers {
 
     /** Raised after a change that loads the covers on screen again besides own covers (docs/library.md §13.3). */
     private val reloads = MutableStateFlow(0L)
+
+    private fun reload(loader: CoverLoader<Bitmap>) {
+        loader.invalidate()
+        reloads.update { it + 1 }
+    }
+
+    /** A local document or its persisted grant may have changed while PiPlayer was in the background. */
+    internal suspend fun refreshFolderCovers(context: Context) {
+        if (folders(context).hasSelections()) reload(loader(context))
+    }
 
     /**
      * What the covers on screen and the session load again on: a change of own covers, a decision that changed decided
@@ -333,6 +371,23 @@ class CoverChoices(context: Context) {
         own.load()
         own.album(albumKey) != null
     }
+
+    internal suspend fun albumCoverDestinations(albumKey: String): List<CoverFolder> = safely(emptyList()) {
+        Covers.folders(app).destinations(Covers.facts(app).albumFolders(albumKey))
+    }
+
+    internal suspend fun exportAlbumCover(albumKey: String, destination: CoverFolder): FolderCoverResult =
+        safely(FolderCoverResult.FAILED) {
+            val jpeg = withTimeoutOrNull(10_000) {
+                Covers.loader(app).encodedForExport(CoverRequest.Album(albumKey), CoverSizes.STEPS.last())
+            } ?: return@safely FolderCoverResult.NO_IMAGE
+            val current = Covers.facts(app).albumFolders(albumKey).firstOrNull {
+                it.volume == destination.volume && it.relativePath == destination.relativePath
+            } ?: return@safely FolderCoverResult.UNAVAILABLE
+            val result = Covers.folders(app).export(current, jpeg)
+            if (result == FolderCoverResult.SAVED) Covers.refreshFolderCovers(app)
+            result
+        }
 
     companion object {
         /**

@@ -186,6 +186,8 @@ class ReviewDiffTest {
     fun `the cover shown now comes from the source and size track details show`() {
         assertThat(ReviewDiff.shownCover(currentDetails(coverSource = CoverSource.EMBEDDED, coverWidth = 600)))
             .isEqualTo(ShownCover.Known(600, 600, 48_000))
+        assertThat(ReviewDiff.shownCover(currentDetails(coverSource = CoverSource.FOLDER, coverWidth = 600)))
+            .isEqualTo(ShownCover.Known(600, 600, 48_000, folder = true))
         assertThat(ReviewDiff.shownCover(currentDetails(coverSource = CoverSource.SONG_OWN, coverWidth = 300))).isEqualTo(ShownCover.Own(song = true))
         assertThat(ReviewDiff.shownCover(currentDetails(coverSource = CoverSource.ALBUM_OWN, coverWidth = 300))).isEqualTo(ShownCover.Own(song = false))
         assertThat(ReviewDiff.shownCover(currentDetails(coverSource = CoverSource.THUMBNAIL, coverWidth = null))).isEqualTo(ShownCover.Thumbnail)

@@ -686,7 +686,9 @@ private fun CoverRow(line: CoverLine, onToggle: (ProtectedField) -> Unit, oldCov
     val old = when (val shown = line.old) {
         ShownCover.None -> stringResource(R.string.review_cover_none)
         ShownCover.Thumbnail -> stringResource(R.string.review_cover_thumbnail)
-        is ShownCover.Known -> stringResource(R.string.review_pixels, shown.width, shown.height)
+        is ShownCover.Known -> stringResource(
+            if (shown.folder) R.string.review_cover_folder else R.string.review_pixels, shown.width, shown.height,
+        )
         is ShownCover.Own -> stringResource(if (shown.song) R.string.details_cover_song_own else R.string.details_cover_album_own)
     }
     val new = imageFacts(line)

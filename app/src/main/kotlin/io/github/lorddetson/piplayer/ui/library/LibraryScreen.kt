@@ -1010,7 +1010,7 @@ internal class QueueMenu(
 )
 
 /** "Choose cover", and "Remove own cover" while [hasOwn]. */
-internal class CoverMenu(val choose: () -> Unit, val remove: () -> Unit, val hasOwn: suspend () -> Boolean)
+internal class CoverMenu(val choose: () -> Unit, val remove: () -> Unit, val hasOwn: suspend () -> Boolean, val export: () -> Unit)
 
 internal fun queue(host: LibraryHost, target: QueueTarget) = QueueMenu(
     playNext = { host.addToQueue(target, true) },
@@ -1034,7 +1034,12 @@ internal fun albumMenu(host: LibraryHost, key: String) = QueueMenu(
     playNext = { host.addToQueue(QueueTarget.Album(key), true) },
     addToQueue = { host.addToQueue(QueueTarget.Album(key), false) },
     cover = host.covers?.let { covers ->
-        CoverMenu(choose = { covers.chooseForAlbum(key) }, remove = { covers.removeForAlbum(key) }, hasOwn = { covers.albumHasOwn(key) })
+        CoverMenu(
+            choose = { covers.chooseForAlbum(key) },
+            remove = { covers.removeForAlbum(key) },
+            hasOwn = { covers.albumHasOwn(key) },
+            export = { covers.exportForAlbum(key) },
+        )
     },
     addToPlaylist = host.playlists?.let { playlists -> { playlists.addToPlaylist(QueueTarget.Album(key)) } },
 )
@@ -1081,6 +1086,10 @@ internal fun QueueMenuButton(description: String, menu: QueueMenu) {
                         cover.remove()
                     })
                 }
+                DropdownMenuItem(text = { Text(stringResource(R.string.folder_cover_save)) }, onClick = {
+                    open = false
+                    cover.export()
+                })
             }
         }
     }

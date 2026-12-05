@@ -57,6 +57,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import io.github.lorddetson.piplayer.library.songs.Song
 import io.github.lorddetson.piplayer.covers.CoverChoices
 import io.github.lorddetson.piplayer.ui.covers.CoverActions
+import io.github.lorddetson.piplayer.ui.covers.rememberFolderCoverExport
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.Job
@@ -665,6 +666,7 @@ private fun rememberCoverActions(snackbar: SnackbarHostState): CoverActions {
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val choices = remember(context) { CoverChoices(context) }
+    val export = rememberFolderCoverExport(choices, snackbar)
     // "song:<file ID>" or "album:<album key>".
     var choosingFor by rememberSaveable { mutableStateOf<String?>(null) }
     val say = { id: Int -> scope.launch { snackbar.showSnackbar(resources.getString(id)) }; Unit }
@@ -699,7 +701,7 @@ private fun rememberCoverActions(snackbar: SnackbarHostState): CoverActions {
         choosingFor = target
         picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
-    return remember(choices) {
+    return remember(choices, export) {
         CoverActions(
             chooseForSong = { song ->
                 scope.launch { if (choices.canChooseForSong(song.id)) pick(SONG_TARGET + song.id) else say(R.string.cover_not_read) }
@@ -709,6 +711,7 @@ private fun rememberCoverActions(snackbar: SnackbarHostState): CoverActions {
             chooseForAlbum = { key -> pick(ALBUM_TARGET + key) },
             removeForAlbum = { key -> run { choices.removeForAlbum(key) } },
             albumHasOwn = { key -> choices.albumHasOwn(key) },
+            exportForAlbum = export,
         )
     }
 }

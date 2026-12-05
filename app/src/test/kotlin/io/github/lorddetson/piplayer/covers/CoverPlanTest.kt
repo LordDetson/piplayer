@@ -31,6 +31,7 @@ class CoverPlanTest {
         val artistFiles: Map<String, CoverFile> = emptyMap(),
         val albumCovers: Map<String, List<Long>> = emptyMap(),
         val albumReleases: Map<String, List<CoverRelease>> = emptyMap(),
+        val folders: Map<String, List<CoverFolder>> = emptyMap(),
     ) : CoverFacts {
         override suspend fun file(fileId: Long) = files[fileId]
         override suspend fun albumFile(albumKey: String) = albums[albumKey]
@@ -38,6 +39,7 @@ class CoverPlanTest {
         override suspend fun artistFile(artistKey: String) = artistFiles[artistKey]
         override suspend fun albumDecidedCovers(albumKey: String) = albumCovers[albumKey].orEmpty()
         override suspend fun albumReleases(albumKey: String) = albumReleases[albumKey].orEmpty()
+        override suspend fun albumFolders(albumKey: String) = folders[albumKey].orEmpty()
     }
 
     /** Saved covers by row ID, their files named as SavedCovers names them. */
@@ -97,6 +99,39 @@ class CoverPlanTest {
 
         assertThat(plan(CoverRequest.Album("a"), facts, Own(albums = mapOf("a" to "a.jpg")))).containsExactly(Own("a.jpg"), Embedded(song), Thumbnail(song))
         assertThat(plan(CoverRequest.Album("a"), facts)).containsExactly(Embedded(song), Thumbnail(song))
+    }
+
+    @Test
+    fun aSplitAlbumUsesMemberFoldersInOrderButEachTrackUsesItsOwnFolder() {
+        val first = CoverFolder("external_primary", "Music/Album/CD 1/", setOf("a.mp3"))
+        val second = CoverFolder("0000-0000", "Music/Album/CD 2/", setOf("b.mp3"))
+        val song = file(2, decided = 3, release = CoverRelease(RELEASE)).copy(folder = second)
+        val facts = Facts(
+            files = mapOf(2L to song), albums = mapOf("a" to song), folders = mapOf("a" to listOf(first, second)),
+            albumCovers = mapOf("a" to listOf(3L)), albumReleases = mapOf("a" to listOf(CoverRelease(RELEASE))),
+        )
+        val own = Own(albums = mapOf("a" to "a.jpg"))
+
+        assertThat(plan(CoverRequest.Album("a"), facts, own, online = true)).containsExactly(
+            Own("a.jpg"), Saved(3, "hash3.jpg"), Embedded(song), CoverStep.Folder(first), CoverStep.Folder(second),
+            Thumbnail(song), Caa(CoverRelease(RELEASE)),
+        )
+        assertThat(plan(CoverRequest.Track(2), facts, own, online = true)).containsExactly(
+            Own("a.jpg"), Saved(3, "hash3.jpg"), Embedded(song), CoverStep.Folder(second), Thumbnail(song), Caa(CoverRelease(RELEASE)),
+        )
+    }
+
+    @Test
+    fun anArtistsLaterAlbumsCanSupplyAFolderCoverBeforeTheFirstAlbumsThumbnail() {
+        val near = CoverFolder("external_primary", "Music/Ann/Second/", setOf("a.mp3"))
+        val first = file(1, embedded = false, album = "x")
+        val second = file(2, embedded = false, album = "y")
+        val facts = Facts(
+            albums = mapOf("x" to first, "y" to second), folders = mapOf("y" to listOf(near)),
+            artistAlbums = mapOf("ann" to listOf(ArtistAlbum("x", false), ArtistAlbum("y", false))),
+        )
+
+        assertThat(plan(CoverRequest.Artist("ann"), facts)).containsExactly(CoverStep.Folder(near), Thumbnail(first))
     }
 
     @Test

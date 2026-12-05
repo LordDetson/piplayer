@@ -78,6 +78,11 @@ class CoverLoader<I : Any>(
         return withPlace { place -> loadNow(request, step, cached, key, started, place) }
     }
 
+    /** Exports freshly encoded bytes from a decoded picture. A corrupt disk hit is reloaded as it is for a view. */
+    internal suspend fun encodedForExport(request: CoverRequest, px: Int): ByteArray? = withContext(dispatcher) {
+        load(request, px)?.let(codec::encode)
+    }
+
     /**
      * One of the [PARALLEL_LOADS] places, held from when it is given until [release] or the end of the load, whichever
      * comes first; a remote step gives it back before it waits for its turn (docs/library.md §13.3).
@@ -114,9 +119,12 @@ class CoverLoader<I : Any>(
             }
             var image: I? = null
             var known = steps.isNotEmpty()
+            var cacheRequest = cached
             for (source in steps) {
                 // The plan puts remote steps last, so every step after the place is given back is remote too.
                 if (source.remote) place.release()
+                // Both the cover and a fallback after it depend on a live grant and the folder's current contents.
+                if (source is CoverStep.Folder) cacheRequest = false
                 val result = try {
                     picture(source, step, cached)
                 } catch (e: CancellationException) {
@@ -134,7 +142,7 @@ class CoverLoader<I : Any>(
                 }
             }
             ensureActive()
-            if (cached && known) synchronized(memoryLock) { if (generation == started) memory.put(key, Slot(image)) }
+            if (cacheRequest && known) synchronized(memoryLock) { if (generation == started) memory.put(key, Slot(image)) }
             image
         }
 
@@ -142,7 +150,7 @@ class CoverLoader<I : Any>(
      * Whether the disk cache keeps what [source] gives at a step that is [cached] or not: every cached step, and a remote
      * step's picture at every step, which would otherwise be asked for again at each show (docs/library.md §13.3).
      */
-    private fun onDisk(source: CoverStep, cached: Boolean) = disk != null && (cached || source.remote)
+    private fun onDisk(source: CoverStep, cached: Boolean) = disk != null && source !is CoverStep.Folder && (cached || source.remote)
 
     /** The picture of [source] at [step], from the disk cache when it holds it. */
     private suspend fun picture(source: CoverStep, step: Int, cached: Boolean): I? {

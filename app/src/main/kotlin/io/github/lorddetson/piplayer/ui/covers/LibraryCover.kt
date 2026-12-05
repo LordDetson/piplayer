@@ -83,4 +83,5 @@ class CoverActions(
     val chooseForAlbum: (key: String) -> Unit,
     val removeForAlbum: (key: String) -> Unit,
     val albumHasOwn: suspend (key: String) -> Boolean,
+    val exportForAlbum: (key: String) -> Unit,
 )

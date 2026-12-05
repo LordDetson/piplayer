@@ -8,10 +8,12 @@ import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import io.github.lorddetson.piplayer.playback.isBareDocumentTree
 import io.github.lorddetson.piplayer.settings.SettingsFiles
 import java.io.IOException
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,6 +44,36 @@ internal class LyricsFolderGrants(
     private val probe = LyricsFolderWriteProbe(documents)
 
     override suspend fun trees(): List<LyricsTree> = preferences()?.selectedTrees().orEmpty()
+
+    suspend fun writableTrees(): List<LyricsTree> = writableGrants().keys.toList()
+
+    suspend fun writableGrants(): Map<LyricsTree, String> = withContext(Dispatchers.IO) {
+        mutations.withLock { ownedWriteGrants() }
+    }
+
+    suspend fun <T> withWriteGrant(tree: LyricsTree, generation: String, action: suspend () -> T): T? =
+        withContext(Dispatchers.IO) {
+            mutations.withLock {
+                if (ownedWriteGrants()[tree] != generation) return@withLock null
+                action()
+            }
+        }
+
+    fun hasPersistedWrite(tree: LyricsTree): Boolean =
+        persistedModes().orEmpty().getOrDefault(tree.uri, 0) and READ_WRITE == READ_WRITE
+
+    private suspend fun ownedWriteGrants(): Map<LyricsTree, String> {
+        val settings = preferences() ?: return emptyMap()
+        val modes = persistedModes() ?: return emptyMap()
+        val times = tryFolderProvider { documents.persistedTimes() } ?: return emptyMap()
+        val selected = settings[WRITE_TREES].orEmpty()
+        return settings.selectedTrees().mapNotNull { tree ->
+            if (tree.uri !in selected || modes.getOrDefault(tree.uri, 0) and READ_WRITE != READ_WRITE) return@mapNotNull null
+            val acquired = times[tree.uri] ?: return@mapNotNull null
+            val generation = settings[writeGeneration(tree.uri)].orEmpty()
+            tree to "$generation:$acquired"
+        }.toMap()
+    }
 
     suspend fun status(): List<LyricsFolderAccess> = withContext(Dispatchers.IO) {
         val settings = preferences() ?: return@withContext emptyList()
@@ -113,6 +145,8 @@ internal class LyricsFolderGrants(
                 val remaining = settings[WRITE_TREES].orEmpty() - replaced
                 settings[WRITE_TREES] = if (enableWrite) remaining + tree.uri else remaining
             }
+            replaced.forEach { settings.remove(writeGeneration(it)) }
+            if (enableWrite) settings[writeGeneration(tree.uri)] = UUID.randomUUID().toString()
         }
         if (written == null) {
             release(uri, added)
@@ -130,6 +164,7 @@ internal class LyricsFolderGrants(
         val written = SettingsFiles.edit(file) { settings ->
             settings[TREES] = settings[TREES].orEmpty() - tree.uri
             settings[WRITE_TREES]?.let { settings[WRITE_TREES] = it - tree.uri }
+            settings.remove(writeGeneration(tree.uri))
         }
         if (written == null) return@mutate false
         releaseOwned(tree.uri, before[WRITE_TREES].orEmpty())
@@ -259,6 +294,7 @@ internal class LyricsFolderGrants(
         private const val READ_WRITE = READ_ONLY or WRITE_ONLY
         private val TREES = stringSetPreferencesKey("lyrics_folder_trees")
         private val WRITE_TREES = stringSetPreferencesKey("lyrics_folder_write_trees")
+        private fun writeGeneration(uri: String) = stringPreferencesKey("lyrics_folder_write_generation/$uri")
         private val CHILD_COLUMNS = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE)
         private val mutations = Mutex()
         private val writeChecks = MutableStateFlow<Map<String, WriteCheck>>(emptyMap())

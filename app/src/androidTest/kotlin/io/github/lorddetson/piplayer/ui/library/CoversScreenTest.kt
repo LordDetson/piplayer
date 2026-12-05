@@ -230,6 +230,29 @@ class CoversScreenTest {
     }
 
     @Test
+    fun theAlbumMenuOffersAnExplicitFolderCoverExport() {
+        tab(R.string.tab_albums)
+        waitFor(cover and inPage)
+        tap(hasContentDescription(text(R.string.song_menu, "Red Album")))
+
+        compose.waitUntilAtLeastOneExists(hasText(text(R.string.folder_cover_save)), timeoutMillis = 10_000)
+    }
+
+    @Test
+    fun anAlbumTileAndItsPageBothOfferTheFolderCoverExport() {
+        tab(R.string.tab_albums)
+        compose.onNode(hasContentDescription(text(R.string.library_sort))).performClick()
+        tap(hasText(text(R.string.sort_show_as_grid)))
+        tap(hasContentDescription(text(R.string.song_menu, "Red Album")))
+        tap(hasText(text(R.string.folder_cover_save)))
+        compose.waitUntilAtLeastOneExists(hasText(text(R.string.folder_cover_access_required)), timeoutMillis = 10_000)
+
+        tap(hasText("Red Album"))
+        tap(hasContentDescription(text(R.string.page_menu)))
+        compose.waitUntilAtLeastOneExists(hasText(text(R.string.folder_cover_save)), timeoutMillis = 10_000)
+    }
+
+    @Test
     fun aSongWhoseTagsAreNotReadCannotTakeACoverYet() {
         tap(hasContentDescription(text(R.string.song_menu, "Charlie")))
         tap(hasText(text(R.string.cover_choose)))

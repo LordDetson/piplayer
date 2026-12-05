@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="folder_cover_save">Save cover.jpg</string>
+    <string name="folder_cover_confirm">Save</string>
+    <string name="folder_cover_access_required">Grant write access to an album folder in Settings → Library folders.</string>
+    <string name="folder_cover_saved">cover.jpg saved</string>
+    <string name="folder_cover_occupied">The destination already contains cover.jpg. It was kept.</string>
+    <string name="folder_cover_no_image">This album has no image to save.</string>
+    <string name="folder_cover_failed">Could not save cover.jpg.</string>
+    <string name="folder_cover_unconfirmed">Could not confirm the save. Check the destination folder.</string>
+    <string name="details_cover_folder">Folder cover.jpg</string>
+    <string name="review_cover_folder">Folder cover.jpg (%1$d × %2$d pixels)</string>
+</resources>

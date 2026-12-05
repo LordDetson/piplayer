@@ -297,6 +297,260 @@ class TagWriteSessionTest {
     }
 
     @Test
+    fun backgroundWritesCheckTheWritableDescriptorAndReconfirmAuthorizationBeforeTruncation() = runBlocking<Unit> {
+        val target = target()
+        val db = UserDatabase.open(context, databaseName)
+        try {
+            val writer = session(db)
+            val writeJournal = TagWriteJournal(db)
+            val before = original.readBytes()
+            val replacement = File(directory, "replacement.mp3")
+            val edited = before + byteArrayOf(1)
+            var writable = replacement
+            var authorized = false
+            var editDuringAuthorization = false
+            var authorizationChecks = 0
+            val backgroundAccess = object : TagWriteAccess by backgroundAccess() {
+                override suspend fun openForBackgroundWrite(file: Uri): ParcelFileDescriptor =
+                    ParcelFileDescriptor.open(writable, ParcelFileDescriptor.MODE_READ_WRITE)
+
+                override suspend fun authorizeBackgroundWrite(
+                    file: Uri,
+                    journal: suspend () -> Unit,
+                    truncate: () -> Unit,
+                ) {
+                    authorizationChecks++
+                    assertThat(writeJournal.interrupted().single().state).isEqualTo("pending")
+                    if (!authorized) throw SecurityException("The selected tree is no longer approved")
+                    if (editDuringAuthorization) original.writeBytes(edited)
+                    journal()
+                    truncate()
+                    assertThat(writeJournal.interrupted().single().state).isEqualTo("streaming")
+                }
+            }
+            val queued = queuedForBackground(writer, target, db, backgroundAccess)
+            replacement.writeBytes(before)
+
+            assertThat(writer.write(queued.id, target, consent = true)).isEqualTo(WriteBackResult.NEEDS_CONSENT)
+            assertThat(writer.write(queued.id, target, consent = true, backgroundAccess))
+                .isEqualTo(WriteBackResult.SOURCE_CHANGED)
+            assertThat(replacement.readBytes()).isEqualTo(before)
+            assertThat(writeJournal.entry(queued.id)?.state).isEqualTo("pending")
+            assertThat(authorizationChecks).isZero()
+
+            writable = original
+            assertThat(writer.write(queued.id, target, consent = true, backgroundAccess))
+                .isEqualTo(WriteBackResult.NEEDS_CONSENT)
+            assertThat(original.readBytes()).isEqualTo(before)
+            assertThat(writeJournal.entry(queued.id)?.state).isEqualTo("pending")
+            assertThat(authorizationChecks).isEqualTo(1)
+
+            authorized = true
+            editDuringAuthorization = true
+            assertThat(writer.write(queued.id, target, consent = true, backgroundAccess))
+                .isEqualTo(WriteBackResult.SOURCE_CHANGED)
+            assertThat(original.readBytes()).isEqualTo(edited)
+            assertThat(writeJournal.entry(queued.id)?.state).isEqualTo("pending")
+
+            original.writeBytes(before)
+            editDuringAuthorization = false
+            assertThat(writer.write(queued.id, target, consent = true, backgroundAccess))
+                .isEqualTo(WriteBackResult.VERIFIED)
+            assertThat(authorizationChecks).isEqualTo(3)
+            assertThat(read(target).properties["TITLE"]).containsExactly("From the background working copy")
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun backgroundRecoveryVerifiesTheFullyWrittenCopyWithoutOpeningAWriteDescriptor() = runBlocking<Unit> {
+        val target = target()
+        val db = UserDatabase.open(context, databaseName)
+        try {
+            val writer = session(db)
+            val journal = TagWriteJournal(db)
+            val indexed = mutableListOf<Uri>()
+            val backgroundAccess = object : TagWriteAccess by backgroundAccess() {
+                override suspend fun openForBackgroundWrite(file: Uri): ParcelFileDescriptor =
+                    error("The original was opened for writing")
+                override suspend fun onVerified(file: Uri) {
+                    indexed += file
+                }
+            }
+            val queued = queuedForBackground(writer, target, db, backgroundAccess)
+            val entry = checkNotNull(journal.entry(queued.id))
+            val copy = File(directory, "copies/${entry.copyPath}")
+            assertThat(journal.beginStreaming(queued.id)).isTrue()
+            original.writeBytes(copy.readBytes())
+
+            assertThat(writer.write(queued.id, target, consent = true, backgroundAccess))
+                .isEqualTo(WriteBackResult.VERIFIED)
+            assertThat(journal.entry(queued.id)?.state).isEqualTo("verified")
+            assertThat(indexed).containsExactly(uri)
+            assertThat(copy.exists()).isFalse()
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun backgroundApprovalCannotBeReplacedAfterPreparingAWorkingCopy() = runBlocking<Unit> {
+        val target = target()
+        val db = UserDatabase.open(context, databaseName)
+        try {
+            val writer = session(db)
+            val journal = TagWriteJournal(db)
+            val originalBytes = original.readBytes()
+            val approval = backgroundAccess()
+            val queued = queuedForBackground(writer, target, db, approval)
+            val replacement = object : TagWriteAccess by approval {
+                override val backgroundApproval = "different approval"
+            }
+
+            assertThat(writer.write(queued.id, target, consent = true, replacement))
+                .isEqualTo(WriteBackResult.NEEDS_CONSENT)
+            val pending = checkNotNull(journal.entry(queued.id))
+            assertThat(pending.state).isEqualTo("pending")
+            assertThat(TagWriteRecord.decode(pending.diff)?.backgroundApproval).isEqualTo(approval.backgroundApproval)
+            assertThat(original.readBytes()).isEqualTo(originalBytes)
+            assertThat(File(directory, "copies/${pending.copyPath}").exists()).isTrue()
+
+            assertThat(writer.write(queued.id, target, consent = true, approval)).isEqualTo(WriteBackResult.VERIFIED)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun backgroundWriteKeepsTheOriginalWhenApprovalChangesAfterJournaling() = runBlocking<Unit> {
+        val target = target()
+        val db = UserDatabase.open(context, databaseName)
+        try {
+            val writer = session(db)
+            val writeJournal = TagWriteJournal(db)
+            val originalBytes = original.readBytes()
+            val approval = backgroundAccess()
+            val queued = queuedForBackground(writer, target, db, approval)
+            val entry = checkNotNull(writeJournal.entry(queued.id))
+            val copy = File(directory, "copies/${entry.copyPath}")
+            val editedBytes = copy.readBytes()
+            var changeDecisionAfterJournal = true
+            var liveApproval = approval.backgroundApproval
+            val rechecking = object : TagWriteAccess by approval {
+                override suspend fun authorizeBackgroundWrite(file: Uri, journal: suspend () -> Unit, truncate: () -> Unit) {
+                    assertThat(liveApproval).isEqualTo(backgroundApproval)
+                    journal()
+                    assertThat(writeJournal.entry(queued.id)?.state).isEqualTo("streaming")
+                    assertThat(original.readBytes()).isEqualTo(originalBytes)
+                    if (changeDecisionAfterJournal) liveApproval = "changed decision"
+                    if (liveApproval != backgroundApproval) throw SecurityException("The approved decision changed after journaling")
+                    truncate()
+                }
+            }
+
+            assertThat(writer.write(queued.id, target, consent = true, rechecking)).isEqualTo(WriteBackResult.NEEDS_CONSENT)
+            assertThat(writeJournal.entry(queued.id)?.state).isEqualTo("pending")
+            assertThat(original.readBytes()).isEqualTo(originalBytes)
+            assertThat(copy.readBytes()).isEqualTo(editedBytes)
+            assertThat(writer.historyForTrack(target.identityId)).isEmpty()
+
+            assertThat(writeJournal.beginStreaming(queued.id)).isTrue()
+            liveApproval = approval.backgroundApproval
+            assertThat(writer.write(queued.id, target, consent = true, rechecking)).isEqualTo(WriteBackResult.NEEDS_CONSENT)
+            assertThat(writeJournal.entry(queued.id)?.state).isEqualTo("streaming")
+            assertThat(original.readBytes()).isEqualTo(originalBytes)
+
+            changeDecisionAfterJournal = false
+            liveApproval = approval.backgroundApproval
+            assertThat(writer.write(queued.id, target, consent = true, rechecking)).isEqualTo(WriteBackResult.VERIFIED)
+            assertThat(original.readBytes()).isEqualTo(editedBytes)
+            assertThat(writer.historyForTrack(target.identityId).map { it.id }).containsExactly(queued.id)
+            assertThat(copy.exists()).isFalse()
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun completedBackgroundRecoveryKeepsItsCopyIfAuthorizationIsRevokedBeforeJournalVerification() = runBlocking<Unit> {
+        val target = target()
+        val db = UserDatabase.open(context, databaseName)
+        try {
+            val writer = session(db)
+            val journal = TagWriteJournal(db)
+            val approval = backgroundAccess()
+            val queued = queuedForBackground(writer, target, db, approval)
+            val entry = checkNotNull(journal.entry(queued.id))
+            val copy = File(directory, "copies/${entry.copyPath}")
+            val finishedBytes = copy.readBytes()
+            assertThat(journal.beginStreaming(queued.id)).isTrue()
+            original.writeBytes(finishedBytes)
+
+            var readOpened = false
+            var revoked = true
+            val recovery = object : TagWriteAccess by approval {
+                override fun openForBackgroundRead(file: Uri): ParcelFileDescriptor {
+                    readOpened = true
+                    return approval.openForBackgroundRead(file)
+                }
+
+                override suspend fun openForBackgroundWrite(file: Uri): ParcelFileDescriptor =
+                    error("The completed file was opened for writing")
+
+                override suspend fun authorizeBackgroundVerification(file: Uri, action: suspend () -> Unit) {
+                    assertThat(readOpened).isTrue()
+                    assertThat(journal.entry(queued.id)?.state).isEqualTo("streaming")
+                    if (revoked) throw SecurityException("The selected tree is no longer approved")
+                    action()
+                    assertThat(journal.entry(queued.id)?.state).isEqualTo("verified")
+                }
+            }
+
+            assertThat(writer.write(queued.id, target, consent = true, recovery)).isEqualTo(WriteBackResult.NEEDS_CONSENT)
+            assertThat(journal.entry(queued.id)?.state).isEqualTo("streaming")
+            assertThat(writer.historyForTrack(target.identityId)).isEmpty()
+            assertThat(copy.readBytes()).isEqualTo(finishedBytes)
+            assertThat(original.readBytes()).isEqualTo(finishedBytes)
+
+            revoked = false
+            assertThat(writer.write(queued.id, target, consent = true, recovery)).isEqualTo(WriteBackResult.VERIFIED)
+            assertThat(copy.exists()).isFalse()
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun backgroundRecoveryOnlyReplacesAnAuthenticatedPrefixOnTheOriginalInode() = runBlocking<Unit> {
+        val target = target()
+        val db = UserDatabase.open(context, databaseName)
+        try {
+            val writer = session(db)
+            val journal = TagWriteJournal(db)
+            val backgroundAccess = backgroundAccess()
+            val queued = queuedForBackground(writer, target, db, backgroundAccess)
+            val entry = checkNotNull(journal.entry(queued.id))
+            val verifiedBytes = File(directory, "copies/${entry.copyPath}").readBytes()
+            val prefix = verifiedBytes.copyOf(verifiedBytes.size / 2)
+            val foreign = prefix.copyOf().apply { this[0] = (this[0].toInt() xor 1).toByte() }
+            assertThat(journal.beginStreaming(queued.id)).isTrue()
+            original.writeBytes(foreign)
+
+            assertThat(writer.write(queued.id, target, consent = true, backgroundAccess))
+                .isEqualTo(WriteBackResult.SOURCE_CHANGED)
+            assertThat(original.readBytes()).isEqualTo(foreign)
+
+            original.writeBytes(prefix)
+            assertThat(writer.write(queued.id, target, consent = true, backgroundAccess))
+                .isEqualTo(WriteBackResult.VERIFIED)
+            assertThat(original.readBytes()).isEqualTo(verifiedBytes)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
     fun aFileChangedAfterPreparationIsKept() = runBlocking<Unit> {
         val target = target()
         val db = UserDatabase.open(context, databaseName)
@@ -470,6 +724,34 @@ class TagWriteSessionTest {
     private suspend fun queued(session: TagWriteSession, target: TagWriteTarget) = session.prepare(target) {
         TagDiff.between(it.properties, mapOf("TITLE" to listOf("From the working copy")))
     } as QueuedTagWrite.Ready
+
+    private fun backgroundAccess() = object : TagWriteAccess by access {
+        override val backgroundApproval = "original approval"
+        override fun openForBackgroundRead(file: Uri): ParcelFileDescriptor = TestFiles.open(original)
+        override suspend fun openForBackgroundWrite(file: Uri): ParcelFileDescriptor =
+            ParcelFileDescriptor.open(original, ParcelFileDescriptor.MODE_READ_WRITE)
+        override suspend fun authorizeBackgroundWrite(file: Uri, journal: suspend () -> Unit, truncate: () -> Unit) {
+            journal()
+            truncate()
+        }
+        override suspend fun authorizeBackgroundVerification(file: Uri, action: suspend () -> Unit) = action()
+    }
+
+    private suspend fun queuedForBackground(
+        writer: TagWriteSession,
+        target: TagWriteTarget,
+        database: UserDatabase,
+        access: TagWriteAccess,
+    ): QueuedTagWrite.Ready {
+        val item = TagApplyItem(
+            planId = "background", fileId = 1, contentKey = target.contentKey, decisionId = checkNotNull(target.decisionId),
+            volumeName = target.volume, relativePath = target.relativePath, displayName = target.displayName,
+        )
+        TagApplyQueue(database).save(listOf(item))
+        return writer.prepareForApply(target, item, Id3v1WritePolicy.UPDATE_IF_PRESENT, backgroundAccess = access) {
+            TagDiff.between(it.properties, mapOf("TITLE" to listOf("From the background working copy")))
+        } as QueuedTagWrite.Ready
+    }
 
     private suspend fun target(): TagWriteTarget {
         val tagTarget = TagTarget.Outside(uri.toString(), original.length(), 1)

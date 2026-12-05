@@ -104,6 +104,7 @@ class LibraryTrackDetailsTest {
     /** Answers for the pictures, and the URIs asked. */
     private class FakeProbe : PictureProbe {
         var embedded: PictureSize? = null
+        var folder: CoverDetail? = null
         var thumbnail = false
         var caa = false
         val asked: MutableList<String> = Collections.synchronizedList(mutableListOf())
@@ -122,6 +123,8 @@ class LibraryTrackDetailsTest {
             asked += "thumbnail $uri"
             return thumbnail
         }
+
+        override suspend fun folder(step: CoverStep.Folder): CoverDetail? = folder
     }
 
     @Before
@@ -481,6 +484,20 @@ class LibraryTrackDetailsTest {
     }
 
     @Test
+    fun theFolderCoverShowsItsOriginalSizeAndWinsOverTheThumbnail() {
+        val fileId = readTags(coverPresent = true, coverBytes = 1_000)
+        probe.folder = CoverDetail(CoverSource.FOLDER, 1_200, 800, 173_000)
+        probe.thumbnail = true
+
+        val details = read(fileId)
+        assertThat(details.value(COVER_SOURCE)).isEqualTo(DetailValue.Cover(CoverSource.FOLDER))
+        assertThat(details.value(COVER_SIZE)).isEqualTo(DetailValue.Pixels(1_200, 800, 173_000))
+
+        probe.embedded = PictureSize(300, 300)
+        assertThat(read(fileId).value(COVER_SOURCE)).isEqualTo(DetailValue.Cover(CoverSource.EMBEDDED))
+    }
+
+    @Test
     fun theSourceIsAlwaysTheOneTheLoaderShows() {
         // The loader with the production plan (the facts, the own covers and the index of saved covers it is built with)
         // and the production sources for own and saved covers; the file's pictures and Cover Art Archive are the probe's.
@@ -494,6 +511,7 @@ class LibraryTrackDetailsTest {
             val shown = when (step) {
                 is CoverStep.Own, is CoverStep.Saved -> local.load(step, size) != null
                 is CoverStep.Embedded -> probe.embedded != null
+                is CoverStep.Folder -> probe.folder != null
                 is CoverStep.Thumbnail -> probe.thumbnail
                 is CoverStep.Caa -> probe.caa
             }
@@ -549,6 +567,7 @@ class LibraryTrackDetailsTest {
                 is CoverStep.Own -> if (step.fileName == own.track(identity)) CoverSource.SONG_OWN else CoverSource.ALBUM_OWN
                 is CoverStep.Saved -> CoverSource.SAVED
                 is CoverStep.Embedded -> CoverSource.EMBEDDED
+                is CoverStep.Folder -> CoverSource.FOLDER
                 is CoverStep.Thumbnail -> CoverSource.THUMBNAIL
                 is CoverStep.Caa -> CoverSource.CAA
             }

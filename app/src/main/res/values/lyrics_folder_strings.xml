@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="lyrics_folder_title">Lyrics folders</string>
-    <string name="lyrics_folder_summary">Choose folders to read .lrc files stored next to your music. Checking write access creates and deletes a temporary file in the selected folder.</string>
+    <string name="lyrics_folder_summary">Choose folders to read .lrc files stored next to your music. Grant write access to use a folder for background tag changes. Checking write access creates and deletes a temporary file in the selected folder.</string>
     <string name="lyrics_folder_grant">Grant access for lyrics</string>
     <string name="lyrics_folder_location">%1$s · %2$s</string>
     <string name="lyrics_folder_available">Available</string>

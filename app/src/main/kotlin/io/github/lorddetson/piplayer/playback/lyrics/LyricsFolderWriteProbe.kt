@@ -33,6 +33,7 @@ internal sealed interface LyricsFolderCleanupWarning {
 
 internal interface LyricsFolderDocuments {
     fun persistedModes(): Map<String, Int>
+    fun persistedTimes(): Map<String, Long> = persistedModes().keys.associateWith { 0L }
     fun take(uri: Uri, flags: Int)
     fun release(uri: Uri, flags: Int)
     fun isDirectory(uri: Uri, cancellation: CancellationSignal): Boolean
@@ -42,6 +43,8 @@ internal interface LyricsFolderDocuments {
 }
 
 internal class AndroidLyricsFolderDocuments(private val resolver: ContentResolver) : LyricsFolderDocuments {
+    override fun persistedTimes() = resolver.persistedUriPermissions.associate { it.uri.toString() to it.persistedTime }
+
     override fun persistedModes(): Map<String, Int> = resolver.persistedUriPermissions.associate { permission ->
         val read = if (permission.isReadPermission) Intent.FLAG_GRANT_READ_URI_PERMISSION else 0
         val write = if (permission.isWritePermission) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0
