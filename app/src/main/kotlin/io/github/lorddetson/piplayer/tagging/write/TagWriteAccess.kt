@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.provider.MediaStore
+import android.system.StructStat
 import android.util.Log
 import java.io.FileNotFoundException
 
@@ -19,6 +20,8 @@ internal interface TagWriteAccess {
     fun openForWrite(file: Uri): ParcelFileDescriptor
     fun openForBackgroundRead(file: Uri): ParcelFileDescriptor = throw SecurityException("No background read access")
     suspend fun openForBackgroundWrite(file: Uri): ParcelFileDescriptor = throw SecurityException("No background write access")
+    fun matchesBackgroundFile(file: Uri, device: Long, inode: Long, observed: StructStat): Boolean =
+        observed.st_dev == device && observed.st_ino == inode
     suspend fun authorizeBackgroundWrite(file: Uri, journal: suspend () -> Unit, truncate: () -> Unit): Unit =
         throw SecurityException("No background write approval")
     suspend fun authorizeBackgroundVerification(file: Uri, action: suspend () -> Unit): Unit =

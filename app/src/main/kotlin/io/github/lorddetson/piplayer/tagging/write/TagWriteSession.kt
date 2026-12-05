@@ -392,7 +392,8 @@ internal class TagWriteSession(
         access: TagWriteAccess,
     ) = access.openForBackgroundWrite(uri).use { descriptor ->
         val before = stat(descriptor)
-        if (!OsConstants.S_ISREG(before.st_mode) || !before.sameFile(record) || before.st_nlink == 0L) throw SourceChanged()
+        fun matchesIdentity(info: StructStat) = access.matchesBackgroundFile(uri, record.originalDevice, record.originalInode, info)
+        if (!OsConstants.S_ISREG(before.st_mode) || !matchesIdentity(before) || before.st_nlink == 0L) throw SourceChanged()
 
         val fd = descriptor.fileDescriptor
         var markedStreaming = false
@@ -424,7 +425,8 @@ internal class TagWriteSession(
                 },
                 truncate = {
                     writeContext.ensureActive()
-                    if (!before.sameSnapshot(stat(descriptor))) throw SourceChanged()
+                    val live = stat(descriptor)
+                    if (!before.sameSnapshot(live) || !matchesIdentity(live)) throw SourceChanged()
                     truncateAttempted = true
                     Os.ftruncate(fd, 0)
                 },
@@ -476,7 +478,9 @@ internal class TagWriteSession(
         return ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { input ->
             val info = stat(descriptor)
             if (record.background && (!OsConstants.S_ISREG(info.st_mode) || info.st_nlink == 0L)) return null
-            if (!info.sameFile(record) || info.st_size != entry.copySize) return null
+            val sameFile = backgroundAccess?.matchesBackgroundFile(target.uri, record.originalDevice, record.originalInode, info)
+                ?: info.sameFile(record)
+            if (!sameFile || info.st_size != entry.copySize) return null
             if (!MessageDigest.isEqual(sha256(input), entry.copySha256)) return null
             val result = tagger.read(
                 target.taggerTarget, descriptor, target.displayName, markLegacy = record.markedTagHash, background = true,

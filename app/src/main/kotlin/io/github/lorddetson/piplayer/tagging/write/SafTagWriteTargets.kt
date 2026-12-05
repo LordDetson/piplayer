@@ -3,7 +3,9 @@ package io.github.lorddetson.piplayer.tagging.write
 import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
+import android.os.Environment
 import android.os.ParcelFileDescriptor
+import android.os.storage.StorageManager
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.MediaStore
@@ -18,8 +20,10 @@ import io.github.lorddetson.piplayer.playback.lyrics.SidecarPaths
 import io.github.lorddetson.piplayer.playback.lyrics.tryFolderProvider
 import io.github.lorddetson.piplayer.settings.TagWritingOptions
 import io.github.lorddetson.piplayer.userdata.TagApplyItem
+import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.util.Locale
 
 /** Resolves a MediaStore item through a single explicitly owned local storage tree. */
 internal class SafTagWriteTargets(private val context: Context, private val grants: LyricsFolderGrants = LyricsFolderGrants(context)) {
@@ -45,10 +49,14 @@ internal class SafTagWriteTargets(private val context: Context, private val gran
             tryFolderProvider {
                 val identity = inspect(media, document, item.volumeName, item.relativePath, item.displayName)
                     ?: return@tryFolderProvider null
-                BackgroundTagFile(
+                val pin = BackgroundTagFile(
                     item.fileId, item.decisionId, item.contentKey, item.volumeName, item.relativePath, item.displayName, media.toString(),
                     document.toString(), tree.uri, generation, revision, identity.st_dev, identity.st_ino, approvalId, options.id3v1, options.cover,
-                ).takeIf { prepared == null || prepared == it.approval(item.planId) }
+                )
+                if (prepared == null || prepared == pin.approval(item.planId)) return@tryFolderProvider pin
+                // The old digest can name the other mount of this exact document and inode.
+                val alternate = removableMounts(pin.volume)?.otherDevice(pin.device) ?: return@tryFolderProvider null
+                pin.copy(device = alternate).takeIf { prepared == it.approval(item.planId) }
             }
         }
     }
@@ -89,6 +97,14 @@ internal class SafTagWriteTargets(private val context: Context, private val gran
                     if (!matches(pin)) throw FileNotFoundException(pin.documentUri)
                     openPinned(pin, "rw")
                 } ?: throw SecurityException("Folder access was lost")
+            }
+
+            override fun matchesBackgroundFile(file: Uri, device: Long, inode: Long, observed: StructStat): Boolean {
+                if (file.toString() != pin.mediaUri || inode != pin.inode || observed.st_ino != inode) return false
+                if (device == pin.device && observed.st_dev == pin.device) return true
+                val mounts = removableMounts(pin.volume) ?: return false
+                return mounts.sameFile(pin.device, pin.inode, device, inode) &&
+                    mounts.sameFile(pin.device, pin.inode, observed.st_dev, observed.st_ino)
             }
 
             override suspend fun authorizeBackgroundWrite(file: Uri, journal: suspend () -> Unit, truncate: () -> Unit) = authorizeFile(file) {
@@ -163,7 +179,22 @@ internal class SafTagWriteTargets(private val context: Context, private val gran
         throw IOException(error)
     }
 
-    private fun StructStat.matches(pin: BackgroundTagFile) = st_dev == pin.device && st_ino == pin.inode
+    private fun StructStat.matches(pin: BackgroundTagFile): Boolean = st_ino == pin.inode &&
+        (st_dev == pin.device || removableMounts(pin.volume)?.sameFile(pin.device, pin.inode, st_dev, st_ino) == true)
+
+    private fun removableMounts(volume: String): RemovableStorageMounts? = tryFolderProvider {
+        if (volume == MediaStore.VOLUME_EXTERNAL_PRIMARY) return@tryFolderProvider null
+        val storage = context.getSystemService(StorageManager::class.java) ?: return@tryFolderProvider null
+        val mounted = storage.storageVolumes.singleOrNull {
+            it.isRemovable && it.mediaStoreVolumeName == volume && it.state == Environment.MEDIA_MOUNTED
+        } ?: return@tryFolderProvider null
+        val uuid = mounted.uuid ?: return@tryFolderProvider null
+        val directory = mounted.directory ?: return@tryFolderProvider null
+        if (uuid.lowercase(Locale.ROOT) != volume || directory.parent != "/storage" ||
+            !directory.name.equals(uuid, ignoreCase = true)
+        ) return@tryFolderProvider null
+        RemovableStorageMounts(uuid, File("/proc/self/mountinfo").readText())
+    }
 
     private companion object {
         val MEDIA_COLUMNS = arrayOf(

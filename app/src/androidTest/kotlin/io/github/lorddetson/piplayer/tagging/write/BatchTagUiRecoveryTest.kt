@@ -30,8 +30,10 @@ import io.github.lorddetson.piplayer.userdata.TrackMetadataEntity
 import io.github.lorddetson.piplayer.userdata.UserData
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -46,7 +48,7 @@ class BatchTagUiRecoveryTest {
     fun preparesOrChecksTheSystemConsentFixture() = runBlocking<Unit> {
         val arguments = InstrumentationRegistry.getArguments()
         val phase = arguments.getString("batchUiPhase")
-        assumeTrue(phase in setOf("seed", "review", "check"))
+        assumeTrue(phase in setOf("seed", "review", "check", "applyRecovery"))
         check(Build.HARDWARE == "ranchu") { "This fixture uses the app's databases on a test emulator" }
         val run = requireNotNull(arguments.getString("batchUiRun"))
         require(run.matches(Regex("[a-z0-9]{8,32}")))
@@ -60,7 +62,8 @@ class BatchTagUiRecoveryTest {
         val batch = UUID.nameUUIDFromBytes("batch-ui-$run".toByteArray()).toString()
         val folder = "Music/PiPlayer-Ui-Recovery-$run/"
         val title = "PiPlayer recovered $run"
-        val writer = (context.applicationContext as PiPlayerApplication).batchTagWriter
+        val app = context.applicationContext as PiPlayerApplication
+        val writer = app.batchTagWriter
         if (phase == "seed") {
             check(Library.mayRead(context))
             Library.sync(context).sync()
@@ -122,6 +125,22 @@ class BatchTagUiRecoveryTest {
             assertThat(review.files).allMatch { it.volume == volume && it.path == folder }
             assertThat(aliases.associateWith(::writePermission)).isEqualTo(before)
             Log.i(LOG_TAG, "reviewed $batch: $expectedReady of $fileCount files ready, MediaStore permissions unchanged")
+        } else if (phase == "applyRecovery") {
+            val background = app.backgroundTagApply
+            val prior = background.observe(batch).first()
+            val review = writer.reviewBackground(batch, BackgroundTagReviewMode.RECOVERY)
+            assertThat(review.unavailable).isZero()
+            assertThat(review.files).hasSize(expectedReady)
+            assertThat(background.start(review)).isTrue()
+            val finished = withTimeout(90_000) {
+                background.observe(batch).first { record ->
+                    record != null && record.id != prior?.id && record.state != BackgroundTagRunState.ACTIVE
+                }
+            }
+            val completed = requireNotNull(finished)
+            assertThat(completed.state).isEqualTo(BackgroundTagRunState.FINISHED)
+            assertThat(completed.settled).isEqualTo(expectedWritten)
+            assertThat(completed.unavailable).isZero()
         } else {
             val result = writer.results(batch)
             val expectedResults = buildMap {
