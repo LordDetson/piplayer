@@ -26,16 +26,28 @@ class TaggerService : Service() {
         override fun pid(): Int = Process.myPid()
 
         override fun read(
-            file: ParcelFileDescriptor, fileName: String?, markLegacy: Boolean, frontCoverData: Boolean, legacyId3Data: Boolean,
+            file: ParcelFileDescriptor,
+            fileName: String?,
+            markLegacy: Boolean,
+            frontCoverData: Boolean,
+            legacyId3Data: Boolean,
+            lyricsData: Boolean,
         ): TaggerReply = file.use {
             val mode = if (frontCoverData) Pictures.WRITE_FRONT else Pictures.SIZES
-            val read = TagReader.read(it.fd, fileName, mode, markLegacy, legacyId3Data)
+            val read = TagReader.read(it.fd, fileName, mode, markLegacy, legacyId3Data, lyricsData)
             val source = FdByteSource(it.fileDescriptor)
             val content = ContentMeasure.of(source, read) { TagReader.mpegLayout(it.fd) }
             val version = if (content?.token == KeyFormat.MP3.token) id3Version(source) else null
             val frontCovers = (read as? TagReadResult.Success)?.pictures?.takeIf { frontCoverData && it.all { picture -> picture.data != null } }
                 ?.map { picture -> TagArtwork.of(picture.mimeType, picture.description, checkNotNull(picture.data)) }
-            val report = TagReport.of(read).copy(content = content, id3Version = version, frontCovers = frontCovers)
+            val report = if (lyricsData) {
+                when (read) {
+                    is TagReadResult.Failure -> TagReport(error = read.error)
+                    is TagReadResult.Success -> read.lyricsReport(content)
+                }
+            } else {
+                TagReport.of(read).copy(content = content, id3Version = version, frontCovers = frontCovers)
+            }
             TaggerReply(TagReplies.pack(report, TaggerClient.spillDir(this@TaggerService)))
         }
 
@@ -78,6 +90,27 @@ class TaggerService : Service() {
         }
     }
 
+    /** TagLib maps ID3 USLT, MP4 ©lyr and Vorbis comments to these properties. */
+    private fun TagReadResult.Success.lyricsReport(content: TagReport.Content?): TagReport {
+        val described = properties.asSequence().filter { it.key.startsWith("LYRICS:") }.flatMap { it.value }
+        val candidates = properties["LYRICS"].orEmpty().asSequence() + described + properties["UNSYNCEDLYRICS"].orEmpty()
+        val texts = buildList {
+            var remaining = MAX_EMBEDDED_LYRIC_CHARACTERS * 2
+            for (text in candidates) {
+                if (size == MAX_EMBEDDED_LYRIC_VALUES || remaining == 0) break
+                if (text.length <= minOf(MAX_EMBEDDED_LYRIC_CHARACTERS, remaining) && text.isNotBlank()) {
+                    add(text)
+                    remaining -= text.length
+                }
+            }
+        }
+        return TagReport(
+            content = content,
+            embeddedLyrics = texts,
+            synchronizedLyrics = synchronizedLyrics?.map { TagReport.SynchronizedLyricLine(it.startMs, it.text) },
+        )
+    }
+
     private fun id3Version(source: ByteSource): Int? {
         val header = ByteArray(4)
         try {
@@ -95,4 +128,9 @@ class TaggerService : Service() {
     }
 
     override fun onBind(intent: Intent): IBinder = binder
+
+    private companion object {
+        const val MAX_EMBEDDED_LYRIC_CHARACTERS = 256 * 1024
+        const val MAX_EMBEDDED_LYRIC_VALUES = 16
+    }
 }

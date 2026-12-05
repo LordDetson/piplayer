@@ -28,6 +28,9 @@ data class AudioProperties(val lengthMs: Int, val bitrateKbps: Int, val sampleRa
 /** Exact ID3v1 bytes and the values available from the file's other tags. */
 data class LegacyId3Tag(val bytes: ByteArray, val otherProperties: Map<String, List<String>>)
 
+/** A synchronized ID3 lyric entry, with its timestamp expressed in milliseconds. */
+data class SynchronizedLyricLine(val startMs: Long, val text: String)
+
 /**
  * An embedded picture; [pictureType] uses the ID3v2 names, such as "Front Cover". [data] is null when only the
  * pictures' sizes were asked for.
@@ -91,6 +94,7 @@ sealed interface TagReadResult {
         val bitDepth: Int? = null,
         val legacyId3Tag: LegacyId3Tag? = null,
         val mpegId3v2Properties: Map<String, List<String>>? = null,
+        val synchronizedLyrics: List<SynchronizedLyricLine>? = null,
     ) : TagReadResult
 
     data class Failure(val error: TagReadError) : TagReadResult
@@ -125,13 +129,14 @@ object TagReader {
         pictures: Pictures = Pictures.NONE,
         markLegacy: Boolean = false,
         legacyId3Data: Boolean = false,
+        lyricsData: Boolean = false,
     ): TagReadResult {
         check(anyProcess || Application.getProcessName().endsWith(TAGGER_SUFFIX)) {
             "TagReader reads only in the $TAGGER_SUFFIX process"
         }
         if (fd < 0) return TagReadResult.Failure(TagReadError.INVALID_FD)
         val sink = TagSink(legacyId3Data)
-        return when (nativeRead(fd, fileName, pictures.ordinal, markLegacy, legacyId3Data, sink)) {
+        return when (nativeRead(fd, fileName, pictures.ordinal, markLegacy, legacyId3Data, lyricsData, sink)) {
             0 -> sink.result()
             1 -> TagReadResult.Failure(TagReadError.INVALID_FD)
             2 -> TagReadResult.Failure(TagReadError.NOT_SEEKABLE)
@@ -164,7 +169,13 @@ object TagReader {
      */
     @JvmStatic
     private external fun nativeRead(
-        fd: Int, fileName: String?, pictures: Int, markLegacy: Boolean, legacyId3Data: Boolean, sink: TagSink,
+        fd: Int,
+        fileName: String?,
+        pictures: Int,
+        markLegacy: Boolean,
+        legacyId3Data: Boolean,
+        lyricsData: Boolean,
+        sink: TagSink,
     ): Int
 }
 
@@ -177,6 +188,7 @@ internal class TagSink(private val legacyId3Data: Boolean = false) {
     private var legacyId3: ByteArray? = null
     private var audio: AudioProperties? = null
     private val pictures = mutableListOf<Picture>()
+    private val synchronizedLyrics = mutableListOf<SynchronizedLyricLine>()
     private var container: String? = null
     private var codec: String? = null
     private var bitDepth: Int? = null
@@ -221,6 +233,10 @@ internal class TagSink(private val legacyId3Data: Boolean = false) {
         legacyId3 = bytes
     }
 
+    fun synchronizedLyricLine(startMs: Long, text: String) {
+        synchronizedLyrics += SynchronizedLyricLine(startMs, text)
+    }
+
     fun audio(lengthMs: Int, bitrateKbps: Int, sampleRate: Int, channels: Int) {
         audio = AudioProperties(lengthMs, bitrateKbps, sampleRate, channels)
     }
@@ -244,5 +260,6 @@ internal class TagSink(private val legacyId3Data: Boolean = false) {
         properties.toMap(), audio, pictures.toList(), container, codec, bitDepth,
         legacyId3?.let { LegacyId3Tag(it, otherProperties.toMap()) },
         id3v2Properties.toMap().takeIf { legacyId3Data && (container == "mpeg" || container == "adts") },
+        synchronizedLyrics.takeIf { it.isNotEmpty() }?.toList(),
     )
 }

@@ -2,6 +2,7 @@
 #include <cctype>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <jni.h>
@@ -33,6 +34,7 @@
 #include <mp4properties.h>
 #include <mpcfile.h>
 #include <mpegfile.h>
+#include <mpegheader.h>
 #include <mpegproperties.h>
 #include <flacproperties.h>
 #include <shortenproperties.h>
@@ -41,6 +43,7 @@
 #include <opusfile.h>
 #include <shortenfile.h>
 #include <speexfile.h>
+#include <synchronizedlyricsframe.h>
 #include <tpropertymap.h>
 #include <trueaudiofile.h>
 #include <tvariant.h>
@@ -77,6 +80,7 @@ jmethodID sinkProperty = nullptr;
 jmethodID sinkOtherProperty = nullptr;
 jmethodID sinkId3v2Property = nullptr;
 jmethodID sinkId3v1 = nullptr;
+jmethodID sinkSynchronizedLyricLine = nullptr;
 jmethodID sinkAudio = nullptr;
 jmethodID sinkPicture = nullptr;
 jmethodID sinkContainer = nullptr;
@@ -424,6 +428,79 @@ bool sendMpegTagDetails(JNIEnv *env, jobject sink, TagLib::File *file) {
   return sendProperties(env, sink, primary, sinkOtherProperty);
 }
 
+const TagLib::ID3v2::Tag *id3v2Tag(TagLib::File *file) {
+  if (auto *mpeg = dynamic_cast<TagLib::MPEG::File *>(file)) return mpeg->ID3v2Tag();
+  if (auto *flac = dynamic_cast<TagLib::FLAC::File *>(file)) return flac->ID3v2Tag();
+  if (auto *wav = dynamic_cast<TagLib::RIFF::WAV::File *>(file)) return wav->ID3v2Tag();
+  if (auto *trueAudio = dynamic_cast<TagLib::TrueAudio::File *>(file)) return trueAudio->ID3v2Tag();
+  if (auto *dsdiff = dynamic_cast<TagLib::DSDIFF::File *>(file)) return dsdiff->ID3v2Tag();
+  return dynamic_cast<const TagLib::ID3v2::Tag *>(file->tag());
+}
+
+bool lyricTextIsBlank(const TagLib::String &text) {
+  constexpr std::wstring_view whitespace = L"\t\n\v\f\r\x1c\x1d\x1e\x1f "
+      L"\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+      L"\u2028\u2029\u202f\u205f\u3000";
+  return std::all_of(text.begin(), text.end(), [whitespace](wchar_t c) {
+    return whitespace.find(c) != std::wstring_view::npos;
+  });
+}
+
+/** Sends the first usable SYLT lyrics frame, preserving its entries verbatim and bounding copies across JNI. */
+bool sendSynchronizedLyrics(JNIEnv *env, jobject sink, TagLib::File *file) {
+  using Frame = TagLib::ID3v2::SynchronizedLyricsFrame;
+  constexpr unsigned int maxRows = 8192;
+  constexpr unsigned int maxCharacters = 256 * 1024;
+
+  const auto *tag = id3v2Tag(file);
+  if (tag == nullptr) return true;
+  for (const auto *frame : tag->frameList("SYLT")) {
+    const auto *lyrics = dynamic_cast<const Frame *>(frame);
+    if (lyrics == nullptr || lyrics->type() != Frame::Lyrics) continue;
+
+    const auto rows = lyrics->synchedText();
+    if (rows.size() > maxRows) continue;
+    unsigned int characters = 0;
+    bool hasText = false;
+    bool tooLong = false;
+    for (const auto &row : rows) {
+      if (row.text.size() > maxCharacters - characters) {
+        tooLong = true;
+        break;
+      }
+      characters += row.text.size();
+      hasText = hasText || !lyricTextIsBlank(row.text);
+    }
+    if (!hasText || tooLong) continue;
+
+    jlong numerator = 1;
+    jlong denominator = 1;
+    if (lyrics->timestampFormat() == Frame::AbsoluteMpegFrames) {
+      auto *mpeg = dynamic_cast<TagLib::MPEG::File *>(file);
+      if (mpeg == nullptr) continue;
+      const auto offset = mpeg->firstFrameOffset();
+      if (offset < 0) continue;
+      const TagLib::MPEG::Header header(mpeg, offset, true);
+      if (!header.isValid() || header.isADTS() || header.samplesPerFrame() <= 0 || header.sampleRate() <= 0) continue;
+      numerator = static_cast<jlong>(header.samplesPerFrame()) * 1000;
+      denominator = header.sampleRate();
+    } else if (lyrics->timestampFormat() != Frame::AbsoluteMilliseconds) {
+      continue;
+    }
+
+    for (const auto &row : rows) {
+      jstring text = toJava(env, row.text);
+      if (text == nullptr) return false;
+      const auto startMs = static_cast<jlong>(row.time) * numerator / denominator;
+      env->CallVoidMethod(sink, sinkSynchronizedLyricLine, startMs, text);
+      env->DeleteLocalRef(text);
+      if (env->ExceptionCheck()) return false;
+    }
+    return true;
+  }
+  return true;
+}
+
 bool hasMpegExtension(const std::string &fileName) {
   std::string::size_type dot = fileName.rfind('.');
   if (dot == std::string::npos) return false;
@@ -466,7 +543,7 @@ void runTestHooks(int fd) {
 #endif
 
 jint read(JNIEnv *env, jclass, jint fd, jstring jFileName, jint pictures, jboolean markLegacy,
-          jboolean legacyId3Data, jobject sink) {
+          jboolean legacyId3Data, jboolean lyricsData, jobject sink) {
   if (fd < 0) return INVALID_FD;
   struct stat info {};
   if (fstat(fd, &info) != 0) return INVALID_FD;
@@ -497,6 +574,7 @@ jint read(JNIEnv *env, jclass, jint fd, jstring jFileName, jint pictures, jboole
     if (!sendTechnical(env, sink, file.file())) return NATIVE_ERROR;
     if (!sendProperties(env, sink, propertiesOf(file), sinkProperty)) return NATIVE_ERROR;
     if (legacyId3Data && !sendMpegTagDetails(env, sink, file.file())) return NATIVE_ERROR;
+    if (lyricsData && !sendSynchronizedLyrics(env, sink, file.file())) return NATIVE_ERROR;
     if (const TagLib::AudioProperties *audio = file.audioProperties()) {
       env->CallVoidMethod(sink, sinkAudio, audio->lengthInMilliseconds(), audio->bitrate(), audio->sampleRate(),
                           audio->channels());
@@ -524,19 +602,20 @@ bool registerTagReader(JNIEnv *env) {
   sinkOtherProperty = env->GetMethodID(sink, "otherProperty", "(Ljava/lang/String;[Ljava/lang/String;)V");
   sinkId3v2Property = env->GetMethodID(sink, "id3v2Property", "(Ljava/lang/String;[Ljava/lang/String;)V");
   sinkId3v1 = env->GetMethodID(sink, "id3v1", "([B)V");
+  sinkSynchronizedLyricLine = env->GetMethodID(sink, "synchronizedLyricLine", "(JLjava/lang/String;)V");
   sinkAudio = env->GetMethodID(sink, "audio", "(IIII)V");
   sinkPicture = env->GetMethodID(sink, "picture", "([BILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V");
   sinkContainer = env->GetMethodID(sink, "container", "(Ljava/lang/String;)V");
   sinkTechnical = env->GetMethodID(sink, "technical", "(Ljava/lang/String;I)V");
   if (sinkProperty == nullptr || sinkOtherProperty == nullptr || sinkId3v2Property == nullptr ||
-      sinkId3v1 == nullptr || sinkAudio == nullptr ||
+      sinkId3v1 == nullptr || sinkSynchronizedLyricLine == nullptr || sinkAudio == nullptr ||
       sinkPicture == nullptr || sinkContainer == nullptr ||
       sinkTechnical == nullptr) {
     return false;
   }
 
   static const JNINativeMethod methods[] = {
-      {"nativeRead", "(ILjava/lang/String;IZZLio/github/lorddetson/piplayer/nativelib/taglib/TagSink;)I",
+      {"nativeRead", "(ILjava/lang/String;IZZZLio/github/lorddetson/piplayer/nativelib/taglib/TagSink;)I",
        reinterpret_cast<void *>(read)},
   };
   return env->RegisterNatives(reader, methods, 1) == JNI_OK;

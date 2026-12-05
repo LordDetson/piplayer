@@ -51,6 +51,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionResult
 import androidx.test.espresso.Espresso
@@ -68,6 +70,7 @@ import io.github.lorddetson.piplayer.library.songs.SongList
 import io.github.lorddetson.piplayer.playback.PlaybackSessionCallback
 import io.github.lorddetson.piplayer.playback.PlaybackTesting
 import io.github.lorddetson.piplayer.playback.PlaybackTesting.connectController
+import io.github.lorddetson.piplayer.playback.PlaybackTesting.fileItem
 import io.github.lorddetson.piplayer.playback.PlaybackTesting.onMain
 import io.github.lorddetson.piplayer.playback.PlaybackTesting.stopAndRelease
 import io.github.lorddetson.piplayer.playback.PlaybackTesting.waitUntil
@@ -90,6 +93,7 @@ import io.github.lorddetson.piplayer.settings.UiSurface
 import io.github.lorddetson.piplayer.settings.UiSurfaceGestures
 import io.github.lorddetson.piplayer.settings.UiTabDirection
 import io.github.lorddetson.piplayer.settings.UiThemeCanvases
+import io.github.lorddetson.piplayer.tagging.TaggerTesting
 import io.github.lorddetson.piplayer.playback.SongSourceRule
 import io.github.lorddetson.piplayer.ui.player.EqualizerPanel
 import io.github.lorddetson.piplayer.ui.player.PlayerTags
@@ -245,6 +249,52 @@ class PiPlayerAppTest {
         compose.runOnUiThread { event(compose.activity.onBackPressedDispatcher) }
 
     private fun gesture(progress: Float) = BackEventCompat(10f, 800f, progress, BackEventCompat.EDGE_LEFT)
+
+    @Test
+    fun nowPlayingOpensLyricsAndExplainsWhenNoLocalTextIsAvailable() =
+        withStockPlayerTheme(context, "now_playing_panel_", "ui_canvas_") {
+            playAndPause("Alpha")
+            openNowPlaying()
+            compose.onNodeWithTag(PlayerTags.MORE).performScrollTo().performClick()
+            compose.onNodeWithTag("lyrics-menu").assertIsDisplayed().performClick()
+            compose.waitUntilExactlyOneExists(hasTestTag("lyrics-empty"), timeoutMillis = 10_000)
+            compose.onNodeWithTag("lyrics-sheet").assertIsDisplayed()
+            compose.onNodeWithTag("lyrics-folder-access").assertIsDisplayed()
+            assertThat(onMain { controller.playWhenReady }).isFalse()
+        }
+
+    @Test
+    fun synchronizedLyricsSeekWithTheOffsetAndClearOnTrackChange() =
+        withStockPlayerTheme(context, "now_playing_panel_", "ui_canvas_") {
+            val tagged = TaggerTesting.withUserText(
+                "pim27-now-playing.mp3", mapOf("LYRICS" to "[00:00.00]First line\n[00:01.023]Second line"),
+            )
+            try {
+                onMain {
+                    controller.pause()
+                    controller.setMediaItem(MediaItem.fromUri(Uri.fromFile(tagged)))
+                    controller.prepare()
+                }
+                controller.waitUntil("the tagged track is ready") { playbackState == Player.STATE_READY }
+                openNowPlaying()
+                compose.onNodeWithTag(PlayerTags.MORE).performScrollTo().performClick()
+                compose.onNodeWithTag("lyrics-menu").performClick()
+                compose.waitUntilExactlyOneExists(hasText("Second line"), timeoutMillis = 15_000)
+                compose.onNodeWithText("First line").assertIsSelected()
+                compose.onNodeWithTag("lyrics-offset-later").performClick()
+                compose.onNodeWithText("Second line").performClick()
+                controller.waitUntil("the player is paused exactly at the cue plus the 100 ms delay") {
+                    !playWhenReady && currentPosition == 1_123L
+                }
+                compose.onNodeWithText("Second line").assertIsSelected()
+
+                onMain { controller.setMediaItem(fileItem(PlaybackTesting.LONG_FIXTURE)); controller.prepare() }
+                compose.waitUntilExactlyOneExists(hasTestTag("lyrics-empty"), timeoutMillis = 15_000)
+                compose.onNodeWithText("Second line").assertDoesNotExist()
+            } finally {
+                tagged.delete()
+            }
+        }
 
     @Test
     fun localNowPlayingMoreMenuOpensPlaybackOptions() = withPlaybackOptionsFixture {

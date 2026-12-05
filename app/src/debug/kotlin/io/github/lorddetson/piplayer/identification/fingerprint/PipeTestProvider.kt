@@ -21,6 +21,8 @@ import java.nio.ByteOrder
 import java.util.Random
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -35,10 +37,23 @@ class PipeTestProvider : ContentProvider() {
     enum class Mode { COMPLETE, FAILS }
     private val stalledFontPipes = ConcurrentHashMap<String, ParcelFileDescriptor>()
     private val queriedFontNames = ConcurrentHashMap.newKeySet<String>()
+    private val stalledOpens = ConcurrentHashMap<String, CountDownLatch>()
 
     override fun onCreate(): Boolean = true
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+        uri.getQueryParameter(STALLED_OPEN_TOKEN)?.let { token ->
+            val release = CountDownLatch(1)
+            stalledOpens[token] = release
+            try {
+                if (!release.await(20, TimeUnit.SECONDS)) throw FileNotFoundException("The test did not release this open")
+                val (read, write) = ParcelFileDescriptor.createPipe()
+                write.close()
+                return read
+            } finally {
+                stalledOpens.remove(token)
+            }
+        }
         uri.getQueryParameter(FONT_NAME_TOKEN)?.let { token ->
             if (!queriedFontNames.remove(token)) throw FileNotFoundException("Font metadata must be queried before opening")
             return ParcelFileDescriptor.open(fontFixture(requireNotNull(context), token), ParcelFileDescriptor.MODE_READ_ONLY)
@@ -75,6 +90,11 @@ class PipeTestProvider : ContentProvider() {
     }
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? = when (method) {
+        IS_OPEN_STALLED -> Bundle().apply { putBoolean(IS_OPEN_STALLED, arg != null && stalledOpens.containsKey(arg)) }
+        RELEASE_OPEN -> {
+            arg?.let(stalledOpens::get)?.countDown()
+            Bundle.EMPTY
+        }
         FONT_READER_CLOSED -> {
             val write = arg?.let(stalledFontPipes::get)
             val closed = if (write == null) false else {
@@ -97,6 +117,7 @@ class PipeTestProvider : ContentProvider() {
         uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?,
         sortOrder: String?,
     ): Cursor? {
+        if (uri.getQueryParameter("unavailableMetadata") == "1") throw UnsupportedOperationException("No metadata query")
         val token = uri.getQueryParameter(FONT_NAME_TOKEN) ?: return null
         queriedFontNames.add(token)
         return MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME)).apply { addRow(arrayOf(FONT_NAME)) }
@@ -115,10 +136,25 @@ class PipeTestProvider : ContentProvider() {
         private const val FONT_TOKEN = "fontToken"
         private const val FONT_READER_CLOSED = "fontReaderClosed"
         private const val CLOSE_FONT_PIPE = "closeFontPipe"
+        private const val STALLED_OPEN_TOKEN = "stalledOpenToken"
+        private const val IS_OPEN_STALLED = "isOpenStalled"
+        private const val RELEASE_OPEN = "releaseOpen"
         private val OPEN_TYPE_SIGNATURE = "OTTO".toByteArray(Charsets.US_ASCII)
 
         fun uri(context: Context, mode: Mode): Uri =
             Uri.parse("content://${context.packageName}.pipetest/${mode.name}")
+
+        fun stalledOpen(context: Context): Uri =
+            Uri.parse("content://${context.packageName}.pipetest/stalled.mp3").buildUpon()
+                .appendQueryParameter(STALLED_OPEN_TOKEN, UUID.randomUUID().toString()).build()
+
+        fun isOpenStalled(context: Context, uri: Uri): Boolean =
+            context.contentResolver.call(uri, IS_OPEN_STALLED, uri.getQueryParameter(STALLED_OPEN_TOKEN), null)
+                ?.getBoolean(IS_OPEN_STALLED) == true
+
+        fun releaseOpen(context: Context, uri: Uri) {
+            context.contentResolver.call(uri, RELEASE_OPEN, uri.getQueryParameter(STALLED_OPEN_TOKEN), null)
+        }
 
         fun stalledFont(context: Context): Uri =
             Uri.parse("content://${context.packageName}.pipetest/stalled.otf").buildUpon()

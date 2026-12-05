@@ -77,6 +77,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import io.github.lorddetson.piplayer.R
+import io.github.lorddetson.piplayer.playback.lyrics.canReadLocalLyrics
 import io.github.lorddetson.piplayer.settings.NowPlayingElement
 import io.github.lorddetson.piplayer.settings.NowPlayingLayout
 import io.github.lorddetson.piplayer.settings.NowPlayingRow
@@ -168,7 +169,9 @@ fun NowPlaying(
         item.mediaItem != null && it.canChangePlaybackOptions()
     }
     var playbackOptionsOpen by rememberSaveable(optionsPlayer != null) { mutableStateOf(false) }
-    val menuItems: (@Composable (() -> Unit) -> Unit)? = if (more != null || optionsPlayer != null) {
+    val lyricsAvailable = item.mediaItem?.let { canReadLocalLyrics(it.mediaId, it.localConfiguration?.uri) } == true
+    var lyricsOpen by rememberSaveable(lyricsAvailable) { mutableStateOf(false) }
+    val menuItems: (@Composable (() -> Unit) -> Unit)? = if (more != null || optionsPlayer != null || lyricsAvailable) {
         { closeMenu ->
             if (optionsPlayer != null) {
                 DropdownMenuItem(
@@ -178,6 +181,16 @@ fun NowPlaying(
                         playbackOptionsOpen = true
                     },
                     modifier = Modifier.testTag("playback-options-menu"),
+                )
+            }
+            if (lyricsAvailable) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.lyrics_title)) },
+                    onClick = {
+                        closeMenu()
+                        lyricsOpen = true
+                    },
+                    modifier = Modifier.testTag("lyrics-menu"),
                 )
             }
             more?.invoke(closeMenu)
@@ -376,6 +389,7 @@ fun NowPlaying(
     }
     if (timerOpen) SleepTimerSheet(controls) { timerOpen = false }
     if (optionsPlayer != null && playbackOptionsOpen) PlaybackOptionsSheet(optionsPlayer) { playbackOptionsOpen = false }
+    if (player != null && lyricsOpen && lyricsAvailable) LyricsSheet(player) { lyricsOpen = false }
 }
 
 @Composable

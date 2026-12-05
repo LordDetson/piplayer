@@ -17,7 +17,7 @@ class OpenFileGrants(private val resolver: ContentResolver) {
      */
     private val taken: MutableSet<String> = runCatching {
         resolver.persistedUriPermissions
-            .filter { it.isReadPermission }
+            .filter { it.isReadPermission && !it.uri.isBareDocumentTree() }
             .mapTo(mutableSetOf()) { it.uri.toString() }
     }.getOrElse { mutableSetOf() }
 
@@ -27,7 +27,7 @@ class OpenFileGrants(private val resolver: ContentResolver) {
         for (value in uris) {
             if (value in taken) continue
             val uri = Uri.parse(value)
-            if (uri.scheme != ContentResolver.SCHEME_CONTENT) continue
+            if (uri.scheme != ContentResolver.SCHEME_CONTENT || uri.isBareDocumentTree()) continue
             runCatching {
                 resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 taken += value
@@ -51,3 +51,7 @@ class OpenFileGrants(private val resolver: ContentResolver) {
         }
     }
 }
+
+/** A folder selection has its own lifetime. A document URI derived from a tree still identifies a file. */
+internal fun Uri.isBareDocumentTree(): Boolean = scheme == ContentResolver.SCHEME_CONTENT &&
+    pathSegments.let { it.size == 2 && it[0] == "tree" }

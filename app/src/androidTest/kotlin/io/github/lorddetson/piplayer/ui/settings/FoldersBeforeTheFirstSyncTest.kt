@@ -3,6 +3,7 @@ package io.github.lorddetson.piplayer.ui.settings
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -48,6 +49,18 @@ class FoldersBeforeTheFirstSyncTest {
 
     @After
     fun openTheGate() = gate.countDown()
+
+    @Test
+    fun lyricsFoldersCanBeGrantedWhileTheFirstSyncIsRunning() {
+        compose.waitUntilExactlyOneExists(hasContentDescription(text(R.string.settings_open)), timeoutMillis = 10_000)
+        compose.onNode(hasContentDescription(text(R.string.settings_open))).performClick()
+        compose.waitUntilExactlyOneExists(hasText(text(R.string.settings_library_folders)), timeoutMillis = 5_000)
+        compose.onNodeWithText(text(R.string.settings_library_folders)).performScrollTo().performClick()
+        compose.waitUntilExactlyOneExists(hasText(text(R.string.folders_empty)), timeoutMillis = 5_000)
+        assertThat(gate.count).describedAs("the first sync is held").isEqualTo(1)
+
+        compose.onNode(hasTestTag("lyrics-folder-grant")).assertExists()
+    }
 
     @Test
     fun aRuleIsNotTakenForOneWhoseFolderIsGoneBeforeTheLibraryIsKnown() {

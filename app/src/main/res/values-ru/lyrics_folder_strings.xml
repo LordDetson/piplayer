@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="lyrics_folder_title">Папки с текстами песен</string>
+    <string name="lyrics_folder_summary">Выберите папки, чтобы читать файлы .lrc рядом с музыкой.</string>
+    <string name="lyrics_folder_grant">Разрешить доступ к текстам</string>
+    <string name="lyrics_folder_location">%1$s · %2$s</string>
+    <string name="lyrics_folder_available">Доступна</string>
+    <string name="lyrics_folder_unavailable">Недоступна</string>
+    <string name="lyrics_folder_regrant">Разрешить доступ снова</string>
+    <string name="lyrics_folder_remove">Убрать доступ</string>
+    <string name="lyrics_folder_failed">Не удалось изменить доступ к папке.</string>
+</resources>

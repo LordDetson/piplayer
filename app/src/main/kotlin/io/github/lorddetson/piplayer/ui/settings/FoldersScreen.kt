@@ -38,13 +38,14 @@ import io.github.lorddetson.piplayer.userdata.FolderRuleEntity
 fun FoldersScreen(onBack: () -> Unit, viewModel: FoldersViewModel = viewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     SettingsScaffold(stringResource(R.string.settings_library_folders), onBack) { padding ->
-        val current = state ?: return@SettingsScaffold
+        val current = state
         LazyColumn(
             Modifier
                 .padding(padding)
                 .fillMaxSize(),
         ) {
-            if (current.rows.isEmpty()) {
+            item(key = "lyrics folders") { LyricsFoldersSection() }
+            if (current?.rows?.isEmpty() == true) {
                 item {
                     Text(
                         text = stringResource(R.string.folders_empty),
@@ -53,10 +54,10 @@ fun FoldersScreen(onBack: () -> Unit, viewModel: FoldersViewModel = viewModel())
                     )
                 }
             }
-            items(current.rows, key = { "${it.volume}/${it.relativePath}" }) { row ->
+            items(current?.rows.orEmpty(), key = { "${it.volume}/${it.relativePath}" }) { row ->
                 FolderItem(row) { viewModel.choose(row, it) }
             }
-            if (current.notFound.isNotEmpty()) {
+            if (current != null && current.notFound.isNotEmpty()) {
                 item { SectionTitle(stringResource(R.string.folders_not_found)) }
                 items(current.notFound, key = { "not found ${it.rule.volumeName}/${it.rule.relativePath}" }) { notFound ->
                     NotFoundItem(notFound) { viewModel.remove(notFound.rule) }

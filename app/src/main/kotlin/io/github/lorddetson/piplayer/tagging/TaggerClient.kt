@@ -83,7 +83,8 @@ class TaggerClient(
 
     /**
      * Reads the tags of [file], which stays open and the caller's, for [target]. With [markLegacy] the caller decodes the
-     * text in legacy encodings (`LegacyText`). With [background] the read runs at background priority.
+     * text in legacy encodings (`LegacyText`). With [background] the read runs at background priority. With [lyricsData]
+     * the same guarded read returns embedded lyrics with the content identity.
      */
     suspend fun read(
         target: TagTarget,
@@ -93,9 +94,10 @@ class TaggerClient(
         background: Boolean = false,
         frontCoverData: Boolean = false,
         legacyId3Data: Boolean = false,
+        lyricsData: Boolean = false,
     ): TaggerResult<TagRead> = call(target) { tagger, kill ->
         guard.run(target, kill, background) {
-            val reply = reaching { tagger.read(file, fileName, markLegacy, frontCoverData, legacyId3Data) }
+            val reply = reaching { tagger.read(file, fileName, markLegacy, frontCoverData, legacyId3Data, lyricsData) }
             TagRead(TagReplies.unpack(reply.body, spillDir), viaFile = reply.body is TagReplyBody.InFile)
         }
     }

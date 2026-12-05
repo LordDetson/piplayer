@@ -29,6 +29,8 @@ data class TagReport(
     val frontCovers: List<TagArtwork>? = null,
     val legacyId3: LegacyId3? = null,
     val mpegId3v2Properties: Map<String, List<String>>? = null,
+    val embeddedLyrics: List<String> = emptyList(),
+    val synchronizedLyrics: List<SynchronizedLyricLine>? = null,
 ) {
 
     /** The content key in hex, its format token and how far the file's header settles its length (TI §3.1). */
@@ -45,6 +47,9 @@ data class TagReport(
     /** Legacy ID3v1 bytes and the properties still visible if that tag is removed. */
     @Serializable
     data class LegacyId3(val rawTag: String, val otherProperties: Map<String, List<String>>)
+
+    @Serializable
+    data class SynchronizedLyricLine(val startMs: Long, val text: String)
 
     /** The report as the M0 reader's result, with pictures that carry their size but no bytes. */
     fun toResult(): TagReadResult {
