@@ -50,7 +50,13 @@ Automatic mode uses album gain when an adjacent track is from the same library a
 Files without a usable gain play at their original level. With peak protection enabled, missing peak information
 limits gain to the original level. Fades follow local play, pause, and seek commands. Seeking goes to the new
 position immediately, and audio fades in when playback resumes. An omitted field retains its current value,
-including when importing versions 1 through 4. Full exports include the audio settings and write version 5.
+including when importing versions 1 through 4.
+
+Configuration version 6 adds `playback.lyricsOffsetMs`, the global display delay for synchronized lyrics in
+100 ms increments from -10,000 to +10,000 ms. Positive values delay the text. An omitted field retains the
+current delay, including when importing versions 1 through 5. An explicit zero resets it. Full exports use
+version 6 and include the value even when it is zero. Per-track and per-output-class offsets stay with local
+data. Now Playing adds the three offsets for both highlighting and seeking to a line.
 
 The following file sets the minimum track duration to zero.
 

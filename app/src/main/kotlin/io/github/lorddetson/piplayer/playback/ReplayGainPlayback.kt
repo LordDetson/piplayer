@@ -13,6 +13,7 @@ import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.audio.AudioOffloadSupport
+import androidx.media3.exoplayer.audio.AudioOutputProvider
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.ForwardingAudioSink
@@ -56,6 +57,7 @@ internal class ReplayGainPlayback {
         context: Context,
         enableAudioTrackPlaybackParams: Boolean,
         additionalProcessors: Array<AudioProcessor> = emptyArray(),
+        outputProvider: AudioOutputProvider? = null,
     ): AudioSink {
         val processor = Processor()
         val chain = object : DefaultAudioSink.DefaultAudioProcessorChain() {
@@ -66,6 +68,7 @@ internal class ReplayGainPlayback {
         val output = DefaultAudioSink.Builder(context)
             .setEnableAudioOutputPlaybackParameters(enableAudioTrackPlaybackParams)
             .setAudioProcessorChain(chain)
+            .apply { if (outputProvider != null) setAudioOutputProvider(outputProvider) }
             .build()
         return object : ForwardingAudioSink(output) {
             override fun supportsFormat(format: Format): Boolean = getFormatSupport(format) != AudioSink.SINK_FORMAT_UNSUPPORTED

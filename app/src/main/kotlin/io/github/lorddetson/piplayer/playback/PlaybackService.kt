@@ -33,12 +33,15 @@ import io.github.lorddetson.piplayer.R
 import io.github.lorddetson.piplayer.covers.Covers
 import io.github.lorddetson.piplayer.library.Library
 import io.github.lorddetson.piplayer.library.songs.SongList
+import io.github.lorddetson.piplayer.settings.LyricsOutputClass
 import io.github.lorddetson.piplayer.settings.PlaybackOptionsStore
 import io.github.lorddetson.piplayer.tagging.write.playbackTagWriteGate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -53,6 +56,7 @@ class PlaybackService : MediaLibraryService() {
     private var effects: AudioEffectSession? = null
     private var tracker: PlayTracker? = null
     private var recorder: LibraryPlayRecorder? = null
+    private var audioRoute: PlaybackAudioRoute? = null
 
     private val handler = Handler(Looper.getMainLooper())
     private val mainScope = MainScope()
@@ -84,7 +88,8 @@ class PlaybackService : MediaLibraryService() {
         )
         val replayGain = ReplayGainPlayback()
         val fadeOutput = TransportFadeOutput()
-        val player = PlaybackPlayer.builder(this, replayGain = replayGain, transportFadeOutput = fadeOutput).build()
+        val audioRoute = PlaybackAudioRoute(this) { currentAudioOutput.value = it }.also { this.audioRoute = it }
+        val player = PlaybackPlayer.builder(this, replayGain = replayGain, transportFadeOutput = fadeOutput, audioRoute = audioRoute).build()
         replayGainPlayer = player
         val sessionPlayer = SessionPlayer(player, fadeOutput)
         val playbackOptions = ServicePlaybackOptions(player, PlaybackOptionsStore(this), mainScope) { options ->
@@ -102,7 +107,9 @@ class PlaybackService : MediaLibraryService() {
             }
 
             override fun onEvents(player: Player, events: Player.Events) {
-                if (player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_ENDED) {
+                val stopped = player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_ENDED
+                audioRoute.playbackState(keepWhilePaused = !player.playWhenReady && !stopped, stopped = stopped)
+                if (stopped) {
                     playbackTagWriteGate.reservePlayback(null, null)
                     return
                 }
@@ -111,6 +118,10 @@ class PlaybackService : MediaLibraryService() {
                 val next = if (nextIndex in 0 until player.mediaItemCount) player.getMediaItemAt(nextIndex).localConfiguration?.uri else null
                 playbackTagWriteGate.reservePlayback(current?.toString(), next?.toString())
             }
+        })
+        player.addAnalyticsListener(object : AnalyticsListener {
+            override fun onAudioPositionAdvancing(eventTime: AnalyticsListener.EventTime, playoutStartSystemTimeMs: Long) =
+                audioRoute.outputAdvanced()
         })
         // Debug builds journal the audio path; release builds do nothing here (§8.3).
         AudioJournal.attach(this, player)
@@ -260,6 +271,8 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        audioRoute?.close()
+        audioRoute = null
         replayGainPlayer = null
         Library.passGate.setPlaying(false)
         playbackLooperForTests = null
@@ -407,6 +420,9 @@ class PlaybackService : MediaLibraryService() {
     }
 
     companion object {
+        private val currentAudioOutput = MutableStateFlow<LyricsOutputClass?>(null)
+        internal val lyricsAudioOutput = currentAudioOutput.asStateFlow()
+
         private var replayGainPlayer: Player? = null
 
         internal fun replayGainSnippetQueue(): ReplayGainSnippetQueue? = replayGainPlayer?.replayGainSnippetQueue()

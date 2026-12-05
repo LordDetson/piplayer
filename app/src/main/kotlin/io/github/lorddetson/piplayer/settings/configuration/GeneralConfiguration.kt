@@ -7,6 +7,8 @@ import io.github.lorddetson.piplayer.settings.HiddenFiles
 import io.github.lorddetson.piplayer.settings.LibrarySettings
 import io.github.lorddetson.piplayer.settings.ListName
 import io.github.lorddetson.piplayer.settings.ListSorts
+import io.github.lorddetson.piplayer.settings.LyricsOffset
+import io.github.lorddetson.piplayer.settings.LyricsTimingSettings
 import io.github.lorddetson.piplayer.settings.PlaybackOptionsStore
 import io.github.lorddetson.piplayer.settings.TagWritingSettings
 import io.github.lorddetson.piplayer.ui.player.TimerChoiceStore
@@ -39,6 +41,7 @@ internal fun generalConfiguration(preferences: Preferences): ConfigurationPatch 
             skipSilence = playback.skipSilence,
             replayGain = ReplayGainPatch(playback.replayGain.mode, playback.replayGain.preampDb, playback.replayGain.preventClipping),
             transportFades = playback.transportFades,
+            lyricsOffsetMs = LyricsOffset.read(preferences[LyricsTimingSettings.GLOBAL]),
         ),
     )
 }
@@ -106,6 +109,7 @@ internal fun mergeGeneralConfiguration(
     setting(options, "playback.replayGain.preampDb", PlaybackOptionsStore.REPLAY_GAIN_PREAMP, stored.playback.replayGain.preampDb, playback.replayGain.preampDb) { it }
     setting(options, "playback.replayGain.preventClipping", PlaybackOptionsStore.REPLAY_GAIN_PROTECTION, stored.playback.replayGain.preventClipping, playback.replayGain.preventClipping) { it }
     setting(options, "playback.transportFades", PlaybackOptionsStore.TRANSPORT_FADES, stored.playback.transportFades, playback.transportFades) { it }
+    setting(options, "playback.lyricsOffsetMs", LyricsTimingSettings.GLOBAL, stored.playback.lyricsOffsetMs, playback.lyricsOffsetMs) { it.takeUnless { ms -> ms == 0 } }
     return changes
 }
 

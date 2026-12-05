@@ -25,12 +25,14 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
+internal data class EmbeddedLyrics(val contentKey: String?, val content: LyricsContent?)
+
 /** Reads local tags through the app's isolated, guarded tagger. */
 internal class EmbeddedLyricsSource(context: Context) {
 
     private val app = context.applicationContext
 
-    suspend fun read(uri: Uri, displayName: String?, fileId: Long? = null): LyricsContent? = withContext(Dispatchers.IO) {
+    suspend fun read(uri: Uri, displayName: String?, fileId: Long? = null): EmbeddedLyrics? = withContext(Dispatchers.IO) {
         try {
             val report = openFile(uri)?.use { file ->
                 val target = fileId?.let { TagTarget.LibraryFile(it) } ?: outsideTarget(uri.toString(), file)
@@ -42,28 +44,32 @@ internal class EmbeddedLyricsSource(context: Context) {
                     }
                 }
                 currentCoroutineContext().ensureActive()
-                (result as? TaggerResult.Replied)?.value?.report?.takeIf { it.error == null }
+                (result as? TaggerResult.Replied)?.value?.report
             } ?: return@withContext null
 
+            val contentKey = report.content?.key?.lowercase()?.takeIf {
+                it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' }
+            }
+            if (report.error != null) return@withContext contentKey?.let { EmbeddedLyrics(it, null) }
             val timed = report.synchronizedLyrics.orEmpty()
-            if (timed.isEmpty() && report.embeddedLyrics.isEmpty()) return@withContext null
+            if (timed.isEmpty() && report.embeddedLyrics.isEmpty()) return@withContext EmbeddedLyrics(contentKey, null)
             val marked = mapOf("SYLT" to timed.map { it.text }, "LYRICS" to report.embeddedLyrics)
-            val preference = report.content?.key?.let { UserData.database(app).trackLegacyEncodings().choiceForKey(Hex.bytes(it)) }
+            val preference = contentKey?.let { UserData.database(app).trackLegacyEncodings().choiceForKey(Hex.bytes(it)) }
             val decoded = preference.decode(marked, usesCyrillicTagLanguage(app), LibrarySettings(app).readLegacyEncoding()).properties
             val synchronizedText = decoded.getValue("SYLT")
             if (synchronizedText.any { it.isNotBlank() }) {
                 val lines = timed.mapIndexed { index, row -> LyricLine(row.startMs, synchronizedText[index]) }
-                return@withContext LyricsContent.Timed(lines.sortedBy { it.startMs })
+                return@withContext EmbeddedLyrics(contentKey, LyricsContent.Timed(lines.sortedBy { it.startMs }))
             }
             var plain: LyricsContent.Plain? = null
             for (text in decoded.getValue("LYRICS")) {
                 when (val lyrics = parseLyrics(text)) {
-                    is LyricsContent.Timed -> return@withContext lyrics
+                    is LyricsContent.Timed -> return@withContext EmbeddedLyrics(contentKey, lyrics)
                     is LyricsContent.Plain -> if (plain == null) plain = lyrics
                     null -> Unit
                 }
             }
-            plain
+            EmbeddedLyrics(contentKey, plain)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

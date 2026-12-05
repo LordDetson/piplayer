@@ -37,8 +37,9 @@ object PlaybackPlayer {
         handleAudioFocus: Boolean = true,
         replayGain: ReplayGainPlayback?,
         transportFadeOutput: TransportFadeOutput? = null,
+        audioRoute: PlaybackAudioRoute? = null,
     ): ExoPlayer.Builder =
-        ExoPlayer.Builder(context, PlaybackRenderers(context, replayGain, transportFadeOutput), mediaSources(context))
+        ExoPlayer.Builder(context, PlaybackRenderers(context, replayGain, transportFadeOutput, audioRoute), mediaSources(context))
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
                 handleAudioFocus,

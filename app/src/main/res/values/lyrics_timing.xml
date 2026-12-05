@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="lyrics_timing_title">Lyrics timing</string>
+    <string name="lyrics_timing_global">All tracks</string>
+    <string name="lyrics_timing_track">This track</string>
+    <string name="lyrics_timing_output_unknown">Audio output</string>
+    <string name="lyrics_timing_output_built_in">Built-in audio</string>
+    <string name="lyrics_timing_output_wired">Wired audio</string>
+    <string name="lyrics_timing_output_bluetooth">Bluetooth</string>
+    <string name="lyrics_timing_output_usb">USB audio</string>
+    <string name="lyrics_timing_output_hdmi">HDMI audio</string>
+    <string name="lyrics_timing_effective">Total shift %1$d ms</string>
+</resources>

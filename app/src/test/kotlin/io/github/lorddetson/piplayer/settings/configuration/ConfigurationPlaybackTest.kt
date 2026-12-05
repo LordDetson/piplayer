@@ -22,6 +22,59 @@ class ConfigurationPlaybackTest {
     private val unrelated = booleanPreferencesKey("user_device_choice")
 
     @Test
+    fun `version six imports and exports the global lyrics offset`() = runBlocking<Unit> {
+        val preview = ready("""{"version":6,"playback":{"lyricsOffsetMs":-700}}""")
+        assertThat(preview.changes.map { it.path }).containsExactly("playback.lyricsOffsetMs")
+        assertThat(store.apply(preview)).isInstanceOf(ConfigurationWriteResult.Applied::class.java)
+
+        val exported = parseObject(store.export().decodeToString())
+        assertThat(exported["version"]).isEqualTo(parseObject("""{"version":6}""")["version"])
+        assertThat(exported.getValue("playback").jsonObject["lyricsOffsetMs"])
+            .isEqualTo(parseObject("""{"lyricsOffsetMs":-700}""")["lyricsOffsetMs"])
+    }
+
+    @Test
+    fun `omitted lyrics offsets preserve the setting and explicit zero resets it`() = runBlocking<Unit> {
+        assertThat(store.apply(ready("""{"version":6,"playback":{"lyricsOffsetMs":10000}}""")))
+            .isInstanceOf(ConfigurationWriteResult.Applied::class.java)
+        val offset = parseObject("""{"lyricsOffsetMs":10000}""")["lyricsOffsetMs"]
+        for (version in 1..6) {
+            val seconds = if (version % 2 == 0) 15 else 5
+            val patch = ready("""{"version":$version,"library":{"minLengthSeconds":$seconds}}""")
+            assertThat(patch.changes.map { it.path }).containsExactly("library.minLengthSeconds")
+            assertThat(store.apply(patch)).isInstanceOf(ConfigurationWriteResult.Applied::class.java)
+            val exported = parseObject(store.export().decodeToString())
+            assertThat(exported.getValue("playback").jsonObject["lyricsOffsetMs"]).isEqualTo(offset)
+        }
+
+        val saved = file.data.first()
+        val reset = store.apply(ready("""{"version":6,"playback":{"lyricsOffsetMs":0}}""")) as ConfigurationWriteResult.Applied
+        val exported = parseObject(store.export().decodeToString())
+        assertThat(exported.getValue("playback").jsonObject["lyricsOffsetMs"])
+            .isEqualTo(parseObject("""{"lyricsOffsetMs":0}""")["lyricsOffsetMs"])
+        assertThat(store.undo(reset.undo)).isInstanceOf(ConfigurationWriteResult.Restored::class.java)
+        assertThat(file.data.first()).isEqualTo(saved)
+    }
+
+    @Test
+    fun `invalid or device-local lyrics offsets reject the whole configuration`() = runBlocking<Unit> {
+        val before = file.data.first()
+        val invalid = listOf("10001", "-10001", "99", "100.0", "null", "\"100\"")
+        for (offset in invalid) {
+            val document = """{"version":6,"language":"ru","library":{"showRecordings":true},"playback":{"lyricsOffsetMs":$offset}}"""
+            assertThat(store.preview(document.byteInputStream())).describedAs(offset).isEqualTo(ConfigurationPreviewResult.Invalid)
+        }
+        for (field in listOf("trackLyricsOffsets", "routeLyricsOffsets")) {
+            val document = """{"version":6,"library":{"showRecordings":true},"playback":{"$field":100}}"""
+            assertThat(store.preview(document.byteInputStream())).describedAs(field).isEqualTo(ConfigurationPreviewResult.Invalid)
+        }
+        val old = """{"version":5,"playback":{"lyricsOffsetMs":100}}"""
+        assertThat(store.preview(old.byteInputStream())).isEqualTo(ConfigurationPreviewResult.Invalid)
+        assertThat(file.data.first()).isEqualTo(before)
+        assertThat(locale.read()).isEqualTo("en")
+    }
+
+    @Test
     fun `playback and appearance preview without writes and apply and undo together`() = runBlocking<Unit> {
         file.edit { it[unrelated] = true }
         val before = file.data.first()

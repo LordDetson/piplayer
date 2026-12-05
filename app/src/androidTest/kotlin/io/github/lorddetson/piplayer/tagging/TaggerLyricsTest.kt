@@ -6,6 +6,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.lorddetson.piplayer.TestFiles
 import io.github.lorddetson.piplayer.identification.fingerprint.PipeTestProvider
 import io.github.lorddetson.piplayer.library.identity.Hex
+import io.github.lorddetson.piplayer.nativelib.taglib.TagReadError
 import io.github.lorddetson.piplayer.playback.PlaybackTesting.SHORT_FIXTURE
 import io.github.lorddetson.piplayer.playback.PlaybackTesting.eventually
 import io.github.lorddetson.piplayer.playback.lyrics.EmbeddedLyricsSource
@@ -69,7 +70,7 @@ class TaggerLyricsTest {
             "USLT" to uslt("Plain lyrics"),
         )
 
-        val lyrics = EmbeddedLyricsSource(context).read(Uri.fromFile(file), file.name)
+        val lyrics = EmbeddedLyricsSource(context).read(Uri.fromFile(file), file.name)?.content
 
         assertThat(lyrics).isEqualTo(LyricsContent.Timed(listOf(
             LyricLine(50, " First "), LyricLine(1100, "\nSecond"), LyricLine(1100, " end"),
@@ -94,7 +95,7 @@ class TaggerLyricsTest {
             "USLT" to uslt(text, description = "verse", encoding = 0),
         )
 
-        val lyrics = EmbeddedLyricsSource(context).read(Uri.fromFile(file), file.name)
+        val lyrics = EmbeddedLyricsSource(context).read(Uri.fromFile(file), file.name)?.content
 
         assertThat(lyrics).isEqualTo(LyricsContent.Plain(text))
         assertThat((client.readFile(file) as TaggerResult.Replied).value.report.properties).containsKey("LYRICS:VERSE")
@@ -108,7 +109,7 @@ class TaggerLyricsTest {
             "USLT" to uslt("[00:00.10]Timed lyrics", description = "LRC"),
         )
 
-        val lyrics = EmbeddedLyricsSource(context).read(Uri.fromFile(file), file.name)
+        val lyrics = EmbeddedLyricsSource(context).read(Uri.fromFile(file), file.name)?.content
 
         assertThat(lyrics).isEqualTo(LyricsContent.Timed(listOf(LyricLine(100, "Timed lyrics"))))
     }
@@ -127,7 +128,7 @@ class TaggerLyricsTest {
         try {
             user.trackLegacyEncodings().save(TrackLegacyEncoding(identity, "windows-1251", pending = false))
 
-            val lyrics = EmbeddedLyricsSource(context).read(Uri.fromFile(file), file.name)
+            val lyrics = EmbeddedLyricsSource(context).read(Uri.fromFile(file), file.name)?.content
 
             // The explicit choice decodes the bytes C3 A9 as Windows-1251 even though they are valid UTF-8.
             assertThat(lyrics).isEqualTo(LyricsContent.Plain("Г©"))
@@ -147,7 +148,7 @@ class TaggerLyricsTest {
             abandoned.cancel()
 
             assertThat(withTimeoutOrNull(2.seconds) { abandoned.join(); true }).isTrue()
-            assertThat(source.read(Uri.fromFile(next), next.name)).isEqualTo(LyricsContent.Plain("Ready"))
+            assertThat(source.read(Uri.fromFile(next), next.name)?.content).isEqualTo(LyricsContent.Plain("Ready"))
             assertThat(PipeTestProvider.isOpenStalled(context, stalled)).isTrue()
         } finally {
             PipeTestProvider.releaseOpen(context, stalled)
@@ -169,7 +170,7 @@ class TaggerLyricsTest {
                     .isEqualTo(TaggerResult.Replied(true))
             }
             client.close()
-            assertThat(source.read(Uri.fromFile(file), file.name)).describedAs(asset).isEqualTo(LyricsContent.Plain(text))
+            assertThat(source.read(Uri.fromFile(file), file.name)?.content).describedAs(asset).isEqualTo(LyricsContent.Plain(text))
         }
     }
 
@@ -206,8 +207,37 @@ class TaggerLyricsTest {
         val unreadable = TaggerTesting.garbage("unreadable-lyrics.mp3")
         val absent = File(context.cacheDir, "absent-lyrics.mp3")
 
-        assertThat(source.read(Uri.fromFile(unreadable), unreadable.name)).isNull()
+        assertThat(source.read(Uri.fromFile(unreadable), unreadable.name)?.content).isNull()
         assertThat(source.read(Uri.fromFile(absent), absent.name)).isNull()
+    }
+
+    @Test
+    fun audioWithOnlySidecarLyricsHasTheSameKeyAfterRenamingOrRetagging() = runBlocking<Unit> {
+        val original = mp3("no-lyrics.mp3")
+        val retagged = mp3("new-lyrics-name.mp3", "USLT" to uslt("New text"))
+        val source = EmbeddedLyricsSource(context)
+        val untaggedRead = checkNotNull(source.read(Uri.fromFile(original), original.name))
+        val taggedRead = checkNotNull(source.read(Uri.fromFile(retagged), retagged.name))
+
+        assertThat(untaggedRead.content).isNull()
+        assertThat(untaggedRead.contentKey).isNotBlank().isEqualTo(taggedRead.contentKey)
+        assertThat(taggedRead.content).isEqualTo(LyricsContent.Plain("New text"))
+    }
+
+    @Test
+    fun unsupportedEmbeddedTagsStillReportThePlayableFileKeyForSidecarLyrics() = runBlocking<Unit> {
+        val file = TestFiles.copy("playback/amr-nb-8000-mono.amr")
+        val normal = (client.readFile(file) as TaggerResult.Replied).value.report
+        assertThat(normal.error).isEqualTo(TagReadError.UNSUPPORTED_FORMAT)
+        val content = checkNotNull(normal.content)
+
+        val lyricsReport = readLyrics(file).report
+        assertThat(lyricsReport.error).isEqualTo(TagReadError.UNSUPPORTED_FORMAT)
+        assertThat(lyricsReport.content).isEqualTo(content)
+
+        val embedded = checkNotNull(EmbeddedLyricsSource(context).read(Uri.fromFile(file), file.name))
+        assertThat(embedded.contentKey).isEqualTo(content.key)
+        assertThat(embedded.content).isNull()
     }
 
     @Test

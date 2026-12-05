@@ -30,8 +30,8 @@ object TaggerTesting {
     /** A file of random bytes, which TagLib does not recognise. */
     fun garbage(name: String): File = File(context.cacheDir, name).apply { writeBytes(kotlin.random.Random(3).nextBytes(4_096)) }
 
-    /** An MP3 whose ID3v2.4 tag holds a TXXX frame per entry of [values] (description to value), then a 2 s tone. */
-    fun withUserText(name: String, values: Map<String, String>): File {
+    /** An MP3 whose ID3v2.4 tag holds a TXXX frame per entry of [values] (description to value), then [audioAsset]. */
+    fun withUserText(name: String, values: Map<String, String>, audioAsset: String = PlaybackTesting.SHORT_FIXTURE): File {
         val frames = ByteArrayOutputStream()
         for ((description, value) in values) {
             // Encoding 3 is UTF-8.
@@ -42,7 +42,7 @@ object TaggerTesting {
             frames.write(body)
         }
         val tag = "ID3".toByteArray() + byteArrayOf(4, 0, 0) + syncSafe(frames.size()) + frames.toByteArray()
-        val audio = TestFiles.assets.open(PlaybackTesting.SHORT_FIXTURE).use { it.readBytes() }
+        val audio = TestFiles.assets.open(audioAsset).use { it.readBytes() }
         return File(context.cacheDir, name).apply { writeBytes(tag + audio) }
     }
 

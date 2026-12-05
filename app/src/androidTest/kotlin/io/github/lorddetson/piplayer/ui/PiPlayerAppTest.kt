@@ -24,6 +24,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
@@ -34,6 +35,8 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.isNotEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
@@ -68,14 +71,18 @@ import io.github.lorddetson.piplayer.library.LibraryRule
 import io.github.lorddetson.piplayer.library.songs.Song
 import io.github.lorddetson.piplayer.library.songs.SongList
 import io.github.lorddetson.piplayer.playback.PlaybackSessionCallback
+import io.github.lorddetson.piplayer.playback.PlaybackService
 import io.github.lorddetson.piplayer.playback.PlaybackTesting
 import io.github.lorddetson.piplayer.playback.PlaybackTesting.connectController
+import io.github.lorddetson.piplayer.playback.PlaybackTesting.eventually
 import io.github.lorddetson.piplayer.playback.PlaybackTesting.fileItem
 import io.github.lorddetson.piplayer.playback.PlaybackTesting.onMain
 import io.github.lorddetson.piplayer.playback.PlaybackTesting.stopAndRelease
 import io.github.lorddetson.piplayer.playback.PlaybackTesting.waitUntil
 import io.github.lorddetson.piplayer.playback.QueueIds
+import io.github.lorddetson.piplayer.playback.lyrics.EmbeddedLyricsSource
 import io.github.lorddetson.piplayer.settings.AppearanceSettings
+import io.github.lorddetson.piplayer.settings.LyricsTimingSettings
 import io.github.lorddetson.piplayer.settings.PlaybackOptions
 import io.github.lorddetson.piplayer.settings.PlaybackOptionsStore
 import io.github.lorddetson.piplayer.settings.ReplayGainMode
@@ -103,6 +110,9 @@ import io.github.lorddetson.piplayer.ui.player.TimerChoiceStore
 import io.github.lorddetson.piplayer.ui.player.withStockPlayerTheme
 import io.github.lorddetson.piplayer.ui.search.SearchTags
 import io.github.lorddetson.piplayer.ui.fix.FixTags
+import io.github.lorddetson.piplayer.userdata.TrackLyricsOffsets
+import io.github.lorddetson.piplayer.userdata.UserData
+import java.io.File
 import io.github.lorddetson.piplayer.ui.customization.stockGesture
 import io.github.lorddetson.piplayer.ui.library.LibraryTags
 import io.github.lorddetson.piplayer.ui.songs.SongsTags
@@ -266,10 +276,7 @@ class PiPlayerAppTest {
     @Test
     fun synchronizedLyricsSeekWithTheOffsetAndClearOnTrackChange() =
         withStockPlayerTheme(context, "now_playing_panel_", "ui_canvas_") {
-            val tagged = TaggerTesting.withUserText(
-                "pim27-now-playing.mp3", mapOf("LYRICS" to "[00:00.00]First line\n[00:01.023]Second line"),
-            )
-            try {
+            withLyricsTimingFixture("pim27-now-playing.mp3") { tagged ->
                 onMain {
                     controller.pause()
                     controller.setMediaItem(MediaItem.fromUri(Uri.fromFile(tagged)))
@@ -282,8 +289,22 @@ class PiPlayerAppTest {
                 compose.waitUntilExactlyOneExists(hasText("Second line"), timeoutMillis = 15_000)
                 compose.onNodeWithText("First line").assertIsSelected()
                 compose.onNodeWithTag("lyrics-offset-later").performClick()
+                waitForLyricsOffset(100)
                 compose.onNodeWithText("Second line").performClick()
                 controller.waitUntil("the player is paused exactly at the cue plus the 100 ms delay") {
+                    !playWhenReady && currentPosition == 1_123L
+                }
+                compose.onNodeWithText("Second line").assertIsSelected()
+
+                Espresso.pressBack()
+                compose.waitUntilDoesNotExist(hasTestTag("lyrics-sheet"))
+                compose.onNodeWithTag(PlayerTags.MORE).performScrollTo().performClick()
+                compose.onNodeWithTag("lyrics-menu").performClick()
+                compose.waitUntilExactlyOneExists(hasText("Second line"), timeoutMillis = 15_000)
+                onMain { controller.seekTo(0L) }
+                controller.waitUntil("the player returns to the start") { currentPosition == 0L }
+                compose.onNodeWithText("Second line").performClick()
+                controller.waitUntil("the reopened sheet seeks using the saved 100 ms delay") {
                     !playWhenReady && currentPosition == 1_123L
                 }
                 compose.onNodeWithText("Second line").assertIsSelected()
@@ -291,10 +312,101 @@ class PiPlayerAppTest {
                 onMain { controller.setMediaItem(fileItem(PlaybackTesting.LONG_FIXTURE)); controller.prepare() }
                 compose.waitUntilExactlyOneExists(hasTestTag("lyrics-empty"), timeoutMillis = 15_000)
                 compose.onNodeWithText("Second line").assertDoesNotExist()
-            } finally {
-                tagged.delete()
             }
         }
+
+    @Test
+    fun lyricsOffsetsAddAcrossScopesAndEachScopeResetsIndependently() =
+        withStockPlayerTheme(context, "now_playing_panel_", "ui_canvas_") {
+            withLyricsTimingFixture("pim27-timing-scopes.mp3", PlaybackTesting.LONG_FIXTURE) { tagged ->
+                onMain {
+                    controller.pause()
+                    controller.setMediaItem(MediaItem.fromUri(Uri.fromFile(tagged)))
+                    controller.prepare()
+                }
+                controller.waitUntil("the timed track is ready while paused") { playbackState == Player.STATE_READY && !playWhenReady }
+                openNowPlaying()
+                compose.onNodeWithTag(PlayerTags.MORE).performScrollTo().performClick()
+                compose.onNodeWithTag("lyrics-menu").performClick()
+                compose.waitUntilExactlyOneExists(hasText("Second line"), timeoutMillis = 15_000)
+                compose.onNodeWithTag("lyrics-offset-output").assertIsNotEnabled()
+
+                onMain { controller.play() }
+                controller.waitUntil("audio plays before checking its route") { isPlaying && currentPosition >= 100L }
+                eventually("the playback service publishes its actual audio output") { PlaybackService.lyricsAudioOutput.value != null }
+                onMain { controller.pause() }
+                controller.waitUntil("playback pauses with a known route") { playbackState == Player.STATE_READY && !playWhenReady }
+                compose.waitUntilExactlyOneExists(hasTestTag("lyrics-offset-output") and isEnabled(), timeoutMillis = 10_000)
+
+                compose.onNodeWithTag("lyrics-offset-later").performClick()
+                waitForLyricsOffset(100)
+                compose.onNodeWithTag("lyrics-offset-track").performClick()
+                compose.onNodeWithTag("lyrics-offset-later").performClick()
+                waitForLyricsOffset(200)
+                compose.onNodeWithTag("lyrics-offset-output").performClick()
+                compose.onNodeWithTag("lyrics-offset-earlier").performClick()
+                waitForLyricsOffset(100)
+                compose.onNodeWithText("Second line").performClick()
+                controller.waitUntil("the timestamp uses the combined 100 ms offset") { currentPosition == 1_123L && !playWhenReady }
+                compose.onNodeWithText("Second line").assertIsSelected()
+
+                compose.onNodeWithTag("lyrics-offset-reset").performClick()
+                waitForLyricsOffset(200)
+                compose.onNodeWithTag("lyrics-offset-track").performClick()
+                compose.onNodeWithTag("lyrics-offset-reset").performClick()
+                waitForLyricsOffset(100)
+                compose.onNodeWithTag("lyrics-offset-global").performClick()
+                compose.onNodeWithTag("lyrics-offset-reset").performClick()
+                waitForLyricsOffset(0)
+                onMain { controller.stop() }
+                compose.waitUntilExactlyOneExists(hasTestTag("lyrics-offset-output") and isNotEnabled(), timeoutMillis = 10_000)
+            }
+        }
+
+    private fun waitForLyricsOffset(offset: Int) = compose.waitUntilExactlyOneExists(
+        hasTestTag("lyrics-offset-effective") and hasText(compose.activity.getString(R.string.lyrics_timing_effective, offset)),
+        timeoutMillis = 10_000,
+    )
+
+    private fun withLyricsTimingFixture(name: String, audioAsset: String = PlaybackTesting.SHORT_FIXTURE, test: (File) -> Unit) {
+        val tagged = TaggerTesting.withUserText(
+            name, mapOf("LYRICS" to "[00:00.00]First line\n[00:01.023]Second line"), audioAsset,
+        )
+        try {
+            val settingsFile = SettingsFiles.settings(context)
+            val timing = LyricsTimingSettings(context)
+            val offsets = TrackLyricsOffsets(UserData.database(context))
+            val contentKey = runBlocking {
+                checkNotNull(EmbeddedLyricsSource(context).read(Uri.fromFile(tagged), tagged.name)?.contentKey)
+            }
+            val (savedGlobal, savedTrack, savedOutputs) = runBlocking {
+                Triple(settingsFile.data.first()[LyricsTimingSettings.GLOBAL], offsets.observe(contentKey).first(), timing.perOutput.first())
+            }
+            try {
+                runBlocking {
+                    timing.adjustGlobal(null)
+                    offsets.adjust(contentKey, null)
+                    savedOutputs.keys.forEach { timing.adjustOutput(it, null) }
+                }
+                test(tagged)
+            } finally {
+                runBlocking {
+                    SettingsFiles.edit(settingsFile) {
+                        if (savedGlobal == null) it.remove(LyricsTimingSettings.GLOBAL)
+                        else it[LyricsTimingSettings.GLOBAL] = savedGlobal
+                    }
+                    offsets.adjust(contentKey, null)
+                    if (savedTrack != 0) offsets.adjust(contentKey, savedTrack)
+                    savedOutputs.forEach { (output, offset) ->
+                        timing.adjustOutput(output, null)
+                        if (offset != 0) timing.adjustOutput(output, offset)
+                    }
+                }
+            }
+        } finally {
+            tagged.delete()
+        }
+    }
 
     @Test
     fun localNowPlayingMoreMenuOpensPlaybackOptions() = withPlaybackOptionsFixture {

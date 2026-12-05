@@ -6,11 +6,12 @@ import android.net.Uri
 import android.os.CancellationSignal
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import io.github.lorddetson.piplayer.playback.isBareDocumentTree
 import io.github.lorddetson.piplayer.settings.SettingsFiles
 import java.io.IOException
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,28 +19,51 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-internal data class LyricsFolderAccess(val tree: LyricsTree, val available: Boolean)
+internal data class LyricsFolderAccess(
+    val tree: LyricsTree,
+    val available: Boolean,
+    val writeStatus: LyricsFolderWriteStatus,
+    val cleanupWarning: LyricsFolderCleanupWarning?,
+)
 
-/** Local folder selections live on this device and are usable only while Android holds the matching read grant. */
-internal class LyricsFolderGrants(context: Context) : SidecarStorage {
+/** Folder selections and explicitly owned write modes live on this device. Android holds the actual grants. */
+internal class LyricsFolderGrants(
+    context: Context,
+    private val file: DataStore<Preferences> = SettingsFiles.deviceState(context),
+    private val documents: LyricsFolderDocuments = AndroidLyricsFolderDocuments(context.applicationContext.contentResolver),
+) : SidecarStorage {
     private val resolver = context.applicationContext.contentResolver
-    private val file = SettingsFiles.deviceState(context)
+    private val probe = LyricsFolderWriteProbe(documents)
 
-    override suspend fun trees(): List<LyricsTree> = try {
-        file.data.first()[TREES].orEmpty().mapNotNull { localTree(Uri.parse(it)) }
-    } catch (_: IOException) {
-        emptyList()
-    }
+    override suspend fun trees(): List<LyricsTree> = preferences()?.selectedTrees().orEmpty()
 
     suspend fun status(): List<LyricsFolderAccess> = withContext(Dispatchers.IO) {
-        val persisted = readGrants().orEmpty()
-        trees().sortedWith(compareBy({ it.folder.volume }, { it.documentId })).map { tree ->
-            LyricsFolderAccess(tree, tree.uri in persisted && isDirectory(tree))
+        val settings = preferences() ?: return@withContext emptyList()
+        val persisted = persistedModes().orEmpty()
+        val writeTrees = settings[WRITE_TREES].orEmpty()
+        settings.selectedTrees().sortedWith(compareBy({ it.folder.volume }, { it.documentId })).map { tree ->
+            val modes = persisted.getOrDefault(tree.uri, 0)
+            val checked = writeChecks.value[tree.uri]
+            val available = modes and READ_ONLY != 0 && isDirectory(tree)
+            val access = when {
+                tree.uri !in writeTrees -> LyricsFolderWriteStatus.GrantRequired
+                modes and READ_WRITE != READ_WRITE -> LyricsFolderWriteStatus.Revoked
+                !available -> LyricsFolderWriteStatus.Unavailable
+                else -> null
+            }
+            if (access != null) invalidateCheckResult(tree.uri, checked)
+            LyricsFolderAccess(
+                tree,
+                available,
+                access ?: checked?.status ?: LyricsFolderWriteStatus.Unverified,
+                checked?.cleanupWarning,
+            )
         }
     }
 
@@ -47,32 +71,99 @@ internal class LyricsFolderGrants(context: Context) : SidecarStorage {
         val tree = localTree(uri) ?: return@mutate false
         val old = previous?.let { localTree(it) ?: return@mutate false }
         if (old != null && old.folder != tree.folder) return@mutate false
-        val held = readGrants() ?: return@mutate false
-        if (safRead { resolver.takePersistableUriPermission(uri, READ_ONLY) } == null) return@mutate false
-        val replaced = trees().filter { it.folder == tree.folder && it.uri != tree.uri }.map { it.uri }
+        val settings = preferences() ?: return@mutate false
+        val held = persistedModes()?.getOrDefault(tree.uri, 0) ?: return@mutate false
+        rememberGrant(tree, settings, held, READ_ONLY, enableWrite = false)
+    }
+
+    suspend fun grantWrite(uri: Uri, offeredFlags: Int, previous: Uri): Boolean = mutate {
+        val tree = localTree(uri) ?: return@mutate false
+        val old = localTree(previous) ?: return@mutate false
+        if (old.folder != tree.folder) return@mutate false
+        val settings = preferences() ?: return@mutate false
+        if (old.uri !in settings[TREES].orEmpty()) return@mutate false
+        val held = persistedModes()?.getOrDefault(tree.uri, 0) ?: return@mutate false
+        // A live read grant on this exact URI need not be taken again.
+        val take = WRITE_ONLY or (READ_ONLY and held.inv())
+        val required = take or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+        if (offeredFlags and required != required) return@mutate false
+        rememberGrant(tree, settings, held, take, enableWrite = true)
+    }
+
+    private suspend fun rememberGrant(
+        tree: LyricsTree,
+        before: Preferences,
+        held: Int,
+        take: Int,
+        enableWrite: Boolean,
+    ): Boolean {
+        val uri = Uri.parse(tree.uri)
+        val required = if (enableWrite) READ_WRITE else READ_ONLY
+        val added = take and held.inv()
+        if (tryFolderProvider { documents.take(uri, take) } == null ||
+            persistedModes().orEmpty().getOrDefault(tree.uri, 0) and required != required
+        ) {
+            release(uri, added)
+            return false
+        }
+        val replaced = before.selectedTrees().filter { it.folder == tree.folder && it.uri != tree.uri }.map { it.uri }.toSet()
         val written = SettingsFiles.edit(file) { settings ->
-            settings[TREES] = settings[TREES].orEmpty() - replaced.toSet() + tree.uri
+            settings[TREES] = settings[TREES].orEmpty() - replaced + tree.uri
+            if (enableWrite || replaced.isNotEmpty()) {
+                val remaining = settings[WRITE_TREES].orEmpty() - replaced
+                settings[WRITE_TREES] = if (enableWrite) remaining + tree.uri else remaining
+            }
         }
         if (written == null) {
-            if (tree.uri !in held) release(uri)
-            return@mutate false
+            release(uri, added)
+            return false
         }
-        replaced.forEach { release(Uri.parse(it)) }
+        replaced.forEach { releaseOwned(it, before[WRITE_TREES].orEmpty()) }
+        forgetChecks(replaced + tree.uri)
         revision.value++
-        true
+        return true
     }
 
     suspend fun remove(tree: LyricsTree): Boolean = mutate {
+        val before = preferences() ?: return@mutate false
+        if (tree.uri !in before[TREES].orEmpty()) return@mutate false
         val written = SettingsFiles.edit(file) { settings ->
             settings[TREES] = settings[TREES].orEmpty() - tree.uri
+            settings[WRITE_TREES]?.let { settings[WRITE_TREES] = it - tree.uri }
         }
         if (written == null) return@mutate false
-        release(Uri.parse(tree.uri))
+        releaseOwned(tree.uri, before[WRITE_TREES].orEmpty())
+        forgetChecks(setOf(tree.uri))
         revision.value++
         true
     }
 
-    override fun hasPersistedRead(tree: LyricsTree): Boolean = tree.uri in readGrants().orEmpty()
+    suspend fun checkWrite(tree: LyricsTree) = withContext(Dispatchers.IO) {
+        mutations.withLock {
+            val settings = preferences() ?: return@withLock
+            val modes = persistedModes().orEmpty().getOrDefault(tree.uri, 0)
+            if (tree.uri !in settings[TREES].orEmpty() || tree.uri !in settings[WRITE_TREES].orEmpty() ||
+                modes and READ_WRITE != READ_WRITE || !isDirectory(tree)
+            ) {
+                invalidateCheckResult(tree.uri, writeChecks.value[tree.uri])
+                return@withLock
+            }
+
+            val pending = WriteCheck(LyricsFolderWriteStatus.Checking)
+            writeChecks.update { it + (tree.uri to pending) }
+            try {
+                val result = probe.check(tree) { warning ->
+                    updateCheck(tree.uri, pending, WriteCheck(LyricsFolderWriteStatus.CheckFailed, warning))
+                }
+                updateCheck(tree.uri, pending, WriteCheck(result))
+            } finally {
+                updateCheck(tree.uri, pending, null)
+            }
+        }
+    }
+
+    override fun hasPersistedRead(tree: LyricsTree): Boolean =
+        persistedModes().orEmpty().getOrDefault(tree.uri, 0) and READ_ONLY != 0
 
     override suspend fun findChildren(
         tree: LyricsTree,
@@ -99,21 +190,48 @@ internal class LyricsFolderGrants(context: Context) : SidecarStorage {
     override fun open(tree: LyricsTree, documentId: String) =
         resolver.openInputStream(DocumentsContract.buildDocumentUriUsingTree(Uri.parse(tree.uri), documentId))
 
-    private suspend fun isDirectory(tree: LyricsTree): Boolean = safRead {
+    private suspend fun isDirectory(tree: LyricsTree): Boolean = tryFolderProvider {
         providerCall { cancellation ->
             val directory = DocumentsContract.buildDocumentUriUsingTree(Uri.parse(tree.uri), tree.documentId)
-            resolver.query(directory, DIRECTORY_COLUMNS, null, cancellation)?.use { cursor ->
-                cursor.moveToFirst() && cursor.getString(0) == Document.MIME_TYPE_DIR
-            }
+            documents.isDirectory(directory, cancellation)
         }
     } == true
 
-    private fun readGrants(): Set<String>? = safRead {
-        resolver.persistedUriPermissions.filter { it.isReadPermission }.mapTo(mutableSetOf()) { it.uri.toString() }
+    private suspend fun preferences(): Preferences? = try {
+        file.data.first()
+    } catch (_: IOException) {
+        null
     }
 
-    private fun release(uri: Uri) {
-        safRead { resolver.releasePersistableUriPermission(uri, READ_ONLY) }
+    private fun Preferences.selectedTrees(): List<LyricsTree> =
+        this[TREES].orEmpty().mapNotNull { localTree(Uri.parse(it)) }
+
+    private fun persistedModes(): Map<String, Int>? = tryFolderProvider { documents.persistedModes() }
+
+    private fun releaseOwned(uri: String, writeTrees: Set<String>) {
+        release(Uri.parse(uri), if (uri in writeTrees) READ_WRITE else READ_ONLY)
+    }
+
+    private fun release(uri: Uri, modes: Int) {
+        val held = persistedModes()?.getOrDefault(uri.toString(), 0) ?: modes
+        val release = modes and held
+        if (release != 0) tryFolderProvider { documents.release(uri, release) }
+    }
+
+    private fun forgetChecks(uris: Set<String>) {
+        writeChecks.update { it - uris }
+    }
+
+    private fun invalidateCheckResult(uri: String, checked: WriteCheck?) {
+        if (checked?.status == null || checked.status == LyricsFolderWriteStatus.Checking) return
+        val warning = checked.cleanupWarning?.let { WriteCheck(null, it) }
+        updateCheck(uri, checked, warning)
+    }
+
+    private fun updateCheck(uri: String, expected: WriteCheck, next: WriteCheck?) {
+        writeChecks.update {
+            if (it[uri] !== expected) it else if (next == null) it - uri else it + (uri to next)
+        }
     }
 
     private suspend fun mutate(block: suspend () -> Boolean): Boolean = withContext(Dispatchers.IO) {
@@ -129,27 +247,30 @@ internal class LyricsFolderGrants(context: Context) : SidecarStorage {
         continuation.resumeWith(runCatching { read(signal) })
     }
 
-    private inline fun <T> safRead(read: () -> T): T? = try {
-        read()
-    } catch (error: CancellationException) {
-        throw error
-    } catch (_: Exception) {
-        null
-    }
+    private class WriteCheck(
+        val status: LyricsFolderWriteStatus?,
+        val cleanupWarning: LyricsFolderCleanupWarning? = null,
+    )
 
     companion object {
         private const val STORAGE_PROVIDER = "com.android.externalstorage.documents"
         private const val READ_ONLY = Intent.FLAG_GRANT_READ_URI_PERMISSION
+        private const val WRITE_ONLY = Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        private const val READ_WRITE = READ_ONLY or WRITE_ONLY
         private val TREES = stringSetPreferencesKey("lyrics_folder_trees")
-        private val DIRECTORY_COLUMNS = arrayOf(Document.COLUMN_MIME_TYPE)
+        private val WRITE_TREES = stringSetPreferencesKey("lyrics_folder_write_trees")
         private val CHILD_COLUMNS = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE)
         private val mutations = Mutex()
+        private val writeChecks = MutableStateFlow<Map<String, WriteCheck>>(emptyMap())
         private val revision = MutableStateFlow(0)
         val revisions = revision.asStateFlow()
         val changes = revisions.drop(1).map { Unit }
+        val writeCheckChanges = writeChecks.map { Unit }
 
         internal fun localTree(uri: Uri): LyricsTree? {
-            if (uri.authority != STORAGE_PROVIDER || !uri.isBareDocumentTree() || uri.query != null || uri.fragment != null) return null
+            if (uri.encodedAuthority != STORAGE_PROVIDER || !uri.isBareDocumentTree() ||
+                uri.query != null || uri.fragment != null || uri.encodedPath?.count { it == '/' } != 2
+            ) return null
             val id = DocumentsContract.getTreeDocumentId(uri)
             val folder = SidecarPaths.tree(id) ?: return null
             return LyricsTree(uri.toString(), id, folder)

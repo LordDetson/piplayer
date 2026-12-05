@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="lyrics_timing_title">Сдвиг текста песни</string>
+    <string name="lyrics_timing_global">Все треки</string>
+    <string name="lyrics_timing_track">Этот трек</string>
+    <string name="lyrics_timing_output_unknown">Аудиовыход</string>
+    <string name="lyrics_timing_output_built_in">Встроенный звук</string>
+    <string name="lyrics_timing_output_wired">Проводной звук</string>
+    <string name="lyrics_timing_output_bluetooth">Bluetooth</string>
+    <string name="lyrics_timing_output_usb">Звук через USB</string>
+    <string name="lyrics_timing_output_hdmi">Звук через HDMI</string>
+    <string name="lyrics_timing_effective">Общий сдвиг %1$d мс</string>
+</resources>

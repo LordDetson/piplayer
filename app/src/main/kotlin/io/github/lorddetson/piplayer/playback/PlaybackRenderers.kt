@@ -23,6 +23,7 @@ open class PlaybackRenderers internal constructor(
     context: Context,
     private val replayGain: ReplayGainPlayback?,
     private val transportFadeOutput: TransportFadeOutput?,
+    private val audioRoute: PlaybackAudioRoute? = null,
 ) : DefaultRenderersFactory(context) {
     constructor(context: Context) : this(context, null, null)
 
@@ -31,7 +32,7 @@ open class PlaybackRenderers internal constructor(
         enableFloatOutput: Boolean,
         enableAudioOutputPlaybackParams: Boolean,
     ): AudioSink? {
-        val sink = replayGain?.buildAudioSink(context, enableAudioOutputPlaybackParams)
+        val sink = replayGain?.buildAudioSink(context, enableAudioOutputPlaybackParams, outputProvider = audioRoute?.provider(context))
             ?: super.buildAudioSink(context, enableFloatOutput, enableAudioOutputPlaybackParams)
         return sink?.let { transportFadeOutput?.wrap(it) ?: it }
     }

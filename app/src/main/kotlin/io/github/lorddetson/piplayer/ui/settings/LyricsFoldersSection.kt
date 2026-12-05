@@ -31,9 +31,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import io.github.lorddetson.piplayer.R
 import io.github.lorddetson.piplayer.playback.lyrics.LyricsFolderAccess
+import io.github.lorddetson.piplayer.playback.lyrics.LyricsFolderCleanupWarning
 import io.github.lorddetson.piplayer.playback.lyrics.LyricsFolderGrants
+import io.github.lorddetson.piplayer.playback.lyrics.LyricsFolderWriteStatus
 import io.github.lorddetson.piplayer.playback.lyrics.LyricsTree
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -45,11 +48,14 @@ internal fun LyricsFoldersSection() {
     var remembered by remember { mutableStateOf(emptyList<LyricsFolderAccess>()) }
     var resume by remember { mutableIntStateOf(0) }
     var failed by rememberSaveable { mutableStateOf(false) }
+    var pendingCheck by remember { mutableStateOf<String?>(null) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resume++ }
     LaunchedEffect(grants, resume) {
-        LyricsFolderGrants.revisions.collectLatest { remembered = grants.status() }
+        combine(LyricsFolderGrants.revisions, LyricsFolderGrants.writeCheckChanges) { _, _ -> Unit }
+            .collectLatest { remembered = grants.status() }
     }
     val choose = rememberLyricsFolderPicker(grants, onFinished = { failed = !it })
+    val chooseWrite = rememberWriteFolderPicker(grants, onFinished = { failed = !it })
 
     Column {
         SectionTitle(stringResource(R.string.lyrics_folder_title))
@@ -61,7 +67,7 @@ internal fun LyricsFoldersSection() {
         TextButton(onClick = { choose(null) }, modifier = Modifier.padding(horizontal = 16.dp).testTag("lyrics-folder-grant")) {
             Text(stringResource(R.string.lyrics_folder_grant))
         }
-        for ((tree, available) in remembered) {
+        for ((tree, available, writeStatus, cleanupWarning) in remembered) {
             val volume = if (tree.folder.volume == MediaStore.VOLUME_EXTERNAL_PRIMARY) {
                 stringResource(R.string.internal_storage)
             } else {
@@ -75,11 +81,62 @@ internal fun LyricsFoldersSection() {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium,
                 )
+                if (cleanupWarning != null) {
+                    val message = when (cleanupWarning) {
+                        is LyricsFolderCleanupWarning.DeleteFailed -> R.string.lyrics_folder_write_cleanup_failed
+                        is LyricsFolderCleanupWarning.Unconfirmed -> R.string.lyrics_folder_write_cleanup_unconfirmed
+                    }
+                    Text(
+                        stringResource(message, cleanupWarning.displayName),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                val checking = pendingCheck == tree.uri || writeStatus == LyricsFolderWriteStatus.Checking
+                val displayedStatus = if (checking) LyricsFolderWriteStatus.Checking else writeStatus
+                Text(
+                    writeStatusText(displayedStatus),
+                    modifier = Modifier.testTag("lyrics-folder-write-status"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
                 FlowRow {
                     if (!available) {
-                        TextButton(onClick = { choose(tree) }) { Text(stringResource(R.string.lyrics_folder_regrant)) }
+                        TextButton(onClick = { choose(tree) }, enabled = !checking) {
+                            Text(stringResource(R.string.lyrics_folder_regrant))
+                        }
                     }
-                    TextButton(onClick = { scope.launch { failed = !grants.remove(tree) } }) {
+                    when (writeStatus) {
+                        LyricsFolderWriteStatus.GrantRequired, LyricsFolderWriteStatus.Revoked -> {
+                            TextButton(
+                                onClick = { chooseWrite(tree) },
+                                enabled = !checking,
+                                modifier = Modifier.testTag("lyrics-folder-write-grant"),
+                            ) {
+                                Text(stringResource(R.string.lyrics_folder_write_grant))
+                            }
+                        }
+                        LyricsFolderWriteStatus.Unavailable -> Unit
+                        else -> {
+                            TextButton(
+                                onClick = {
+                                    pendingCheck = tree.uri
+                                    scope.launch {
+                                        try {
+                                            grants.checkWrite(tree)
+                                        } finally {
+                                            pendingCheck = null
+                                        }
+                                    }
+                                },
+                                enabled = pendingCheck == null && !checking,
+                                modifier = Modifier.testTag("lyrics-folder-write-check"),
+                            ) {
+                                Text(stringResource(R.string.lyrics_folder_write_check))
+                            }
+                        }
+                    }
+                    TextButton(onClick = { scope.launch { failed = !grants.remove(tree) } }, enabled = !checking) {
                         Text(stringResource(R.string.lyrics_folder_remove))
                     }
                 }
@@ -87,6 +144,17 @@ internal fun LyricsFoldersSection() {
         }
         if (failed) LyricsFolderError(Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
     }
+}
+
+@Composable
+private fun writeStatusText(status: LyricsFolderWriteStatus): String = when (status) {
+    LyricsFolderWriteStatus.GrantRequired -> stringResource(R.string.lyrics_folder_write_required)
+    LyricsFolderWriteStatus.Revoked -> stringResource(R.string.lyrics_folder_write_revoked)
+    LyricsFolderWriteStatus.Unavailable -> stringResource(R.string.lyrics_folder_write_unavailable)
+    LyricsFolderWriteStatus.Unverified -> stringResource(R.string.lyrics_folder_write_unverified)
+    LyricsFolderWriteStatus.Checking -> stringResource(R.string.lyrics_folder_write_checking)
+    LyricsFolderWriteStatus.Verified -> stringResource(R.string.lyrics_folder_write_verified)
+    LyricsFolderWriteStatus.CheckFailed -> stringResource(R.string.lyrics_folder_write_failed)
 }
 
 @Composable
@@ -103,6 +171,30 @@ fun LyricsFolderGrantButton(onChanged: () -> Unit, modifier: Modifier = Modifier
             Text(stringResource(R.string.lyrics_folder_grant))
         }
         if (failed) LyricsFolderError()
+    }
+}
+
+@Composable
+private fun rememberWriteFolderPicker(grants: LyricsFolderGrants, onFinished: (Boolean) -> Unit): (LyricsTree) -> Unit {
+    val scope = rememberCoroutineScope()
+    var previousUri by rememberSaveable { mutableStateOf<String?>(null) }
+    val contract = remember { FolderWritePicker() }
+    val picker = rememberLauncherForActivityResult(contract) { result ->
+        val previous = previousUri?.let(Uri::parse)
+        previousUri = null
+        if (result != null && previous != null) {
+            scope.launch { onFinished(grants.grantWrite(result.uri, result.flags, previous)) }
+        }
+    }
+    return { previous ->
+        previousUri = previous.uri
+        val initialUri = DocumentsContract.buildDocumentUriUsingTree(Uri.parse(previous.uri), previous.documentId)
+        try {
+            picker.launch(initialUri)
+        } catch (_: ActivityNotFoundException) {
+            previousUri = null
+            onFinished(false)
+        }
     }
 }
 

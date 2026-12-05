@@ -91,7 +91,8 @@ interface UserDao {
             "UNION SELECT identity_id FROM playlist_entry WHERE identity_id IS NOT NULL " +
             "UNION SELECT identity_id FROM decision UNION SELECT identity_id FROM file_state " +
             "UNION SELECT identity_id FROM applied_change UNION SELECT identity_id FROM tag_write_archive_ref " +
-            "UNION SELECT identity_id FROM track_legacy_encoding WHERE name IS NULL OR name <> ''",
+            "UNION SELECT identity_id FROM track_legacy_encoding WHERE name IS NULL OR name <> '' " +
+            "UNION SELECT identity_id FROM track_lyrics_offset",
     )
     suspend fun identitiesHoldingData(): List<Long>
 }
@@ -125,16 +126,16 @@ class CompletedTagApplyMigration : AutoMigrationSpec {
         DecisionEntity::class, ReleaseChoiceEntity::class, TrackMetadataEntity::class, FileStateEntity::class,
         SavedCoverEntity::class, ListenEventEntity::class, TagBackupEntity::class, AppliedChangeEntity::class, TagApplyItem::class,
         TagApplyProgress::class, TagWriteArchivePage::class, TagWriteArchiveRef::class, TagWriteArchiveBatch::class,
-        TagWriteRefresh::class, TrackLegacyEncoding::class,
+        TagWriteRefresh::class, TrackLegacyEncoding::class, TrackLyricsOffset::class,
     ],
-    version = 11,
+    version = 12,
     exportSchema = true,
     // Version 2 adds the track identities (docs/library.md §8.1), version 3 the own covers (§13.2), version 4 favorites,
     // album members, plays and the rules counter (§15.1), version 5 playlists (§16.1), version 6 the decisions of
     // identification and their values (TI §10.2) and the listening outcomes, with play events keyed by their start
     // without row IDs (§15.7), version 7 the tag-write journal and snapshots (TI §10.2), version 8 the apply queue,
     // version 9 the compacted journal and apply progress, version 10 the library refresh queue, and version 11 the
-    // per-track legacy encoding preferences.
+    // per-track legacy encoding preferences, and version 12 per-track lyrics timing.
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),
@@ -146,6 +147,7 @@ class CompletedTagApplyMigration : AutoMigrationSpec {
         AutoMigration(from = 8, to = 9, spec = CompletedTagApplyMigration::class),
         AutoMigration(from = 9, to = 10),
         AutoMigration(from = 10, to = 11),
+        AutoMigration(from = 11, to = 12),
     ],
 )
 abstract class UserDatabase : RoomDatabase() {
@@ -154,6 +156,7 @@ abstract class UserDatabase : RoomDatabase() {
 
     abstract fun identities(): TrackIdentityDao
     abstract fun trackLegacyEncodings(): TrackLegacyEncodingDao
+    abstract fun trackLyricsOffsets(): TrackLyricsOffsetDao
 
     abstract fun covers(): OwnCoverDao
 

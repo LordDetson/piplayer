@@ -42,7 +42,7 @@ class TaggerService : Service() {
                 ?.map { picture -> TagArtwork.of(picture.mimeType, picture.description, checkNotNull(picture.data)) }
             val report = if (lyricsData) {
                 when (read) {
-                    is TagReadResult.Failure -> TagReport(error = read.error)
+                    is TagReadResult.Failure -> TagReport(error = read.error, content = content)
                     is TagReadResult.Success -> read.lyricsReport(content)
                 }
             } else {

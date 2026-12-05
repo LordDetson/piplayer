@@ -1,5 +1,6 @@
 package io.github.lorddetson.piplayer.settings.configuration
 
+import io.github.lorddetson.piplayer.settings.LyricsOffset
 import io.github.lorddetson.piplayer.settings.PlaybackOptions
 import io.github.lorddetson.piplayer.settings.ReplayGainMode
 import io.github.lorddetson.piplayer.settings.ReplayGainOptions
@@ -14,13 +15,15 @@ internal data class PlaybackOptionsPatch(
     val skipSilence: Boolean? = null,
     val replayGain: ReplayGainPatch = ReplayGainPatch(),
     val transportFades: Boolean? = null,
+    val lyricsOffsetMs: Int? = null,
 ) {
     val hasAudioEffects: Boolean get() = transportFades != null || replayGain != ReplayGainPatch()
 
     val isValid: Boolean
         get() = (speedPercent == null || speedPercent in PlaybackOptions.MIN_SPEED_PERCENT..PlaybackOptions.MAX_SPEED_PERCENT) &&
             (pitchSemitones == null || pitchSemitones in PlaybackOptions.MIN_PITCH_SEMITONES..PlaybackOptions.MAX_PITCH_SEMITONES) &&
-            (replayGain.preampDb == null || replayGain.preampDb in ReplayGainOptions.preampRange)
+            (replayGain.preampDb == null || replayGain.preampDb in ReplayGainOptions.preampRange) &&
+            (lyricsOffsetMs == null || LyricsOffset.isValid(lyricsOffsetMs))
 }
 
 internal data class ReplayGainPatch(
@@ -43,12 +46,14 @@ internal fun playbackOptionsJson(patch: PlaybackOptionsPatch): JsonObject {
             })
         }
         patch.transportFades?.let { put("transportFades", it) }
+        patch.lyricsOffsetMs?.let { put("lyricsOffsetMs", it) }
     }
 }
 
-internal fun readPlaybackOptions(value: JsonElement, allowAudioEffects: Boolean): PlaybackOptionsPatch {
-    val fields = value.documentObject("speedPercent", "pitchSemitones", "skipSilence", "replayGain", "transportFades")
+internal fun readPlaybackOptions(value: JsonElement, allowAudioEffects: Boolean, allowLyricsTiming: Boolean): PlaybackOptionsPatch {
+    val fields = value.documentObject("speedPercent", "pitchSemitones", "skipSilence", "replayGain", "transportFades", "lyricsOffsetMs")
     require(allowAudioEffects || "replayGain" !in fields && "transportFades" !in fields)
+    require(allowLyricsTiming || "lyricsOffsetMs" !in fields)
     val gain = fields["replayGain"]?.documentObject("mode", "preampDb", "preventClipping").orEmpty()
     return PlaybackOptionsPatch(
         speedPercent = fields["speedPercent"]?.documentInt(),
@@ -60,5 +65,6 @@ internal fun readPlaybackOptions(value: JsonElement, allowAudioEffects: Boolean)
             preventClipping = gain["preventClipping"]?.documentBoolean(),
         ),
         transportFades = fields["transportFades"]?.documentBoolean(),
+        lyricsOffsetMs = fields["lyricsOffsetMs"]?.documentInt(),
     ).also { require(it.isValid) }
 }

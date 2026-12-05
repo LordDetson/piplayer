@@ -41,6 +41,7 @@ import io.github.lorddetson.piplayer.settings.CustomThemesSettings
 import io.github.lorddetson.piplayer.settings.HiddenFiles
 import io.github.lorddetson.piplayer.settings.LibrarySettings
 import io.github.lorddetson.piplayer.settings.ListSorts
+import io.github.lorddetson.piplayer.settings.LyricsTimingSettings
 import io.github.lorddetson.piplayer.settings.SettingsFiles
 import io.github.lorddetson.piplayer.settings.ThemeMode
 import io.github.lorddetson.piplayer.settings.ThemeOptionsSettings
@@ -92,6 +93,7 @@ class ConfigurationSettingsScreenTest {
     private val settings = SettingsFiles.settings(context)
     private lateinit var document: File
     private var originalShowSystemSounds: Boolean? = null
+    private var originalLyricsOffset: Int? = null
     private var failPicker = false
     private var pickerResult: Uri? = null
     private val createDocumentLaunches = AtomicInteger()
@@ -105,7 +107,10 @@ class ConfigurationSettingsScreenTest {
         document = File.createTempFile("piplayer-configuration-", ".json", context.cacheDir)
         pickerResult = Uri.fromFile(document)
         runBlocking {
-            originalShowSystemSounds = settings.data.first()[HiddenFiles.SHOW_SYSTEM_SOUNDS]
+            val original = settings.data.first()
+            originalShowSystemSounds = original[HiddenFiles.SHOW_SYSTEM_SOUNDS]
+            originalLyricsOffset = original[LyricsTimingSettings.GLOBAL]
+            SettingsFiles.edit(settings) { it.remove(LyricsTimingSettings.GLOBAL) }
             library.setShowSystemSounds(false)
         }
         val picker = object : ActivityResultRegistryOwner {
@@ -156,6 +161,9 @@ class ConfigurationSettingsScreenTest {
                 val original = originalShowSystemSounds
                 if (original == null) preferences.remove(HiddenFiles.SHOW_SYSTEM_SOUNDS)
                 else preferences[HiddenFiles.SHOW_SYSTEM_SOUNDS] = original
+                val lyricsOffset = originalLyricsOffset
+                if (lyricsOffset == null) preferences.remove(LyricsTimingSettings.GLOBAL)
+                else preferences[LyricsTimingSettings.GLOBAL] = lyricsOffset
             }
             library.readHiddenFiles()
         }
@@ -167,19 +175,24 @@ class ConfigurationSettingsScreenTest {
         click("configuration_export")
         await("configuration_status")
         val exported = Json.parseToJsonElement(document.readText()).jsonObject
-        assertThat(exported.getValue("version")).isEqualTo(JsonPrimitive(5))
-        assertThat(exported.getValue("playback").jsonObject.keys).containsExactlyInAnyOrder(
-            "speedPercent", "pitchSemitones", "skipSilence", "replayGain", "transportFades",
+        assertThat(exported.getValue("version")).isEqualTo(JsonPrimitive(6))
+        val exportedPlayback = exported.getValue("playback").jsonObject
+        assertThat(exportedPlayback.keys).containsExactlyInAnyOrder(
+            "speedPercent", "pitchSemitones", "skipSilence", "replayGain", "transportFades", "lyricsOffsetMs",
         )
+        assertThat(exportedPlayback.getValue("lyricsOffsetMs")).isEqualTo(JsonPrimitive(0))
         val exportedLibrary = exported.getValue("library").jsonObject
         assertThat(exportedLibrary.getValue("showSystemSounds").jsonPrimitive.boolean).isFalse()
         val changedLibrary = JsonObject(exportedLibrary + ("showSystemSounds" to JsonPrimitive(true)))
-        document.writeText(JsonObject(exported + ("library" to changedLibrary)).toString())
+        val changedPlayback = JsonObject(exportedPlayback + ("lyricsOffsetMs" to JsonPrimitive(-300)))
+        document.writeText(JsonObject(exported + mapOf("library" to changedLibrary, "playback" to changedPlayback)).toString())
 
         click("configuration_import")
         await("configuration_preview")
         await("configuration_change_library_showSystemSounds")
+        await("configuration_change_playback_lyricsOffsetMs")
         assertThat(showSystemSounds()).isFalse()
+        assertThat(runBlocking { settings.data.first()[LyricsTimingSettings.GLOBAL] }).isNull()
         compose.onNodeWithTag("configuration_cancel").performClick()
         compose.onNodeWithTag("configuration_preview").assertDoesNotExist()
         assertThat(showSystemSounds()).isFalse()
@@ -189,10 +202,12 @@ class ConfigurationSettingsScreenTest {
         compose.onNodeWithTag("configuration_apply").performClick()
         await("configuration_undo")
         assertThat(showSystemSounds()).isTrue()
+        assertThat(runBlocking { settings.data.first()[LyricsTimingSettings.GLOBAL] }).isEqualTo(-300)
 
         click("configuration_undo")
         await("configuration_status")
         assertThat(showSystemSounds()).isFalse()
+        assertThat(runBlocking { settings.data.first()[LyricsTimingSettings.GLOBAL] }).isNull()
         compose.onNodeWithTag("configuration_undo").assertDoesNotExist()
     }
 

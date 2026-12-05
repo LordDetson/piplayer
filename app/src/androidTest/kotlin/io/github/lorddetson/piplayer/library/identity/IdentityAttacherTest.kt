@@ -24,8 +24,12 @@ import io.github.lorddetson.piplayer.userdata.PlayStats
 import io.github.lorddetson.piplayer.userdata.PlaylistEntity
 import io.github.lorddetson.piplayer.userdata.PlaylistEntryEntity
 import io.github.lorddetson.piplayer.userdata.Playlists
+import io.github.lorddetson.piplayer.userdata.TrackIdentityEntity
+import io.github.lorddetson.piplayer.userdata.TrackLyricsOffset
+import io.github.lorddetson.piplayer.userdata.TrackLyricsOffsets
 import io.github.lorddetson.piplayer.userdata.UserDatabase
 import java.io.File
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.After
@@ -268,6 +272,46 @@ class IdentityAttacherTest {
             holding.attach()
 
             assertThat(identities().map { it.id }).containsExactly(id)
+        } finally {
+            holding.close()
+        }
+    }
+
+    @Test
+    fun lyricsOffsetFollowsWholeFileIdentityWhenFirstIndexed() = runBlocking<Unit> {
+        val offset = TrackLyricsOffsets(user) { now }
+        val contentKey = key(1)
+        // A local file can be played from outside the library before it is indexed.
+        offset.adjust(contentKey, 100)
+        val holding = IdentityAttacher(library, user, sync, holders = { user.user().identitiesHoldingData().toSet() }, clock = { now })
+        try {
+            index.volume().rows = listOf(row(1))
+            sync.sync()
+            keyed(1, contentKey)
+            holding.attach()
+
+            val indexed = identities().single()
+            assertThat(indexed.startMs).isZero()
+            assertThat(indexed.missingSince).isNull()
+            assertThat(offset.observe(contentKey).first()).isEqualTo(100)
+
+            index.volume().rows = emptyList()
+            sync.sync()
+            holding.attach()
+            now += IdentityMatcher.KEEP_MISSING_MS
+            holding.attach()
+            assertThat(identities().map { it.id }).containsExactly(indexed.id)
+            assertThat(offset.observe(contentKey).first()).isEqualTo(100)
+
+            index.volume().rows = listOf(row(2, name = "renamed.mp3", path = "Music/Another/"))
+            sync.sync()
+            keyed(2, contentKey)
+            holding.attach()
+            val reattached = identities().single()
+            assertThat(reattached.id).isEqualTo(indexed.id)
+            assertThat(reattached.missingSince).isNull()
+            assertThat(reattached.hintDisplayName).isEqualTo("renamed.mp3")
+            assertThat(offset.observe(contentKey).first()).isEqualTo(100)
         } finally {
             holding.close()
         }
@@ -587,5 +631,44 @@ class IdentityAttacherTest {
         attacher.awaitIdle()
 
         assertThat(identities()).hasSize(2)
+    }
+
+    @Test
+    fun anOffsetSavedDuringPlanningKeepsItsIdentityAndAttachesInThatPass() = runBlocking<Unit> {
+        val song = row(1, path = "Music/First/", name = "first.mp3")
+        index.volume().rows = listOf(song, row(2))
+        sync.sync()
+        keyed(1, key(1))
+        keyed(2, key(2))
+
+        var savedId: Long? = null
+        val racing = IdentityAttacher(
+            library, user, sync,
+            holders = {
+                if (savedId == null) {
+                    savedId = user.identities().add(
+                        TrackIdentityEntity(
+                            contentKey = Hex.bytes(key(1)), startMs = 0, durationMs = null, recordingMbid = null,
+                            hintVolumeName = null, hintRelativePath = null, hintDisplayName = null, hintSize = null,
+                            createdAt = now, missingSince = now,
+                        ),
+                    ).also { user.trackLyricsOffsets().save(TrackLyricsOffset(it, 100)) }
+                }
+                user.user().identitiesHoldingData().toSet()
+            },
+            clock = { now },
+        )
+        try {
+            racing.attach()
+
+            val id = checkNotNull(savedId)
+            val stored = identities().single { it.id == id }
+            assertThat(stored.missingSince).isNull()
+            assertThat(Triple(stored.hintVolumeName, stored.hintRelativePath, stored.hintDisplayName)).isEqualTo(place(song))
+            assertThat(user.trackLyricsOffsets().offset(id)).isEqualTo(100)
+            assertThat(identities().map { Hex.text(it.contentKey) }).containsExactlyInAnyOrder(key(1), key(2))
+        } finally {
+            racing.closeAndJoin()
+        }
     }
 }

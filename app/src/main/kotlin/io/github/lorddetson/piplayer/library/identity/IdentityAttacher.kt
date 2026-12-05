@@ -175,7 +175,21 @@ class IdentityAttacher(
                 dao.updateAll(moved)
                 keysChanged.map { it.id }.chunked(CHUNK).forEach { user.trackLegacyEncodings().markPending(it) }
             }
-            if (plan.created.isNotEmpty()) dao.addAll(plan.created.map { it.newIdentity(now) })
+            plan.created.chunked(CHUNK).forEach { files ->
+                val current = dao.withKeys(files.map { Hex.bytes(it.contentKey) }).associateBy { Hex.text(it.contentKey) }
+                val (unclaimed, held) = files.partition { it.contentKey !in current }
+                if (unclaimed.isNotEmpty()) dao.addAll(unclaimed.map { it.newIdentity(now) })
+
+                // A lyrics offset can create a holder after planning. Attach it in place so its data keeps the same ID.
+                val arrived = held.mapNotNull { file ->
+                    val row = current.getValue(file.contentKey)
+                    if (row.id in stored || row.missingSince == null || row.hintVolumeName != null ||
+                        row.hintRelativePath != null || row.hintDisplayName != null
+                    ) return@mapNotNull null
+                    identity(row).following(file).entity(row)
+                }
+                if (arrived.isNotEmpty()) dao.updateAll(arrived)
+            }
         }
     }
 

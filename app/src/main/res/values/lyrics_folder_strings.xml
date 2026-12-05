@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="lyrics_folder_title">Lyrics folders</string>
-    <string name="lyrics_folder_summary">Choose folders to read .lrc files stored next to your music.</string>
+    <string name="lyrics_folder_summary">Choose folders to read .lrc files stored next to your music. Checking write access creates and deletes a temporary file in the selected folder.</string>
     <string name="lyrics_folder_grant">Grant access for lyrics</string>
     <string name="lyrics_folder_location">%1$s · %2$s</string>
     <string name="lyrics_folder_available">Available</string>
@@ -9,4 +9,15 @@
     <string name="lyrics_folder_regrant">Grant access again</string>
     <string name="lyrics_folder_remove">Remove access</string>
     <string name="lyrics_folder_failed">Could not update folder access.</string>
+    <string name="lyrics_folder_write_grant">Grant write access</string>
+    <string name="lyrics_folder_write_check">Check write access</string>
+    <string name="lyrics_folder_write_required">Write access has not been granted</string>
+    <string name="lyrics_folder_write_revoked">Write access was revoked</string>
+    <string name="lyrics_folder_write_unavailable">Write check unavailable</string>
+    <string name="lyrics_folder_write_unverified">Write access has not been checked</string>
+    <string name="lyrics_folder_write_checking">Checking write access…</string>
+    <string name="lyrics_folder_write_verified">Write access verified</string>
+    <string name="lyrics_folder_write_failed">Write check failed</string>
+    <string name="lyrics_folder_write_cleanup_failed">Could not remove the temporary file %1$s.</string>
+    <string name="lyrics_folder_write_cleanup_unconfirmed">The folder may contain a temporary file named %1$s.</string>
 </resources>

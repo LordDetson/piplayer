@@ -4,7 +4,6 @@ import androidx.annotation.OptIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -17,7 +16,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -26,7 +24,6 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -46,6 +43,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import io.github.lorddetson.piplayer.R
+import io.github.lorddetson.piplayer.playback.lyrics.EmbeddedLyrics
 import io.github.lorddetson.piplayer.playback.lyrics.EmbeddedLyricsSource
 import io.github.lorddetson.piplayer.playback.lyrics.LyricsContent
 import io.github.lorddetson.piplayer.playback.lyrics.LyricsTrack
@@ -58,9 +56,6 @@ import io.github.lorddetson.piplayer.ui.settings.LyricsFolderGrantButton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.withContext
-
-private const val DELAY_STEP_MS = 100L
-private const val MAX_DELAY_MS = 10_000L
 
 private data class Read<out T>(val value: T?)
 
@@ -139,8 +134,7 @@ private fun LyricsForTrack(
     foldersRevision: Int,
     isCurrent: () -> Boolean,
 ) {
-    var delayMs by remember { mutableLongStateOf(0L) }
-    val fromTags by produceState<Read<LyricsContent>?>(null) {
+    val fromTags by produceState<Read<EmbeddedLyrics>?>(null) {
         value = Read(withContext(Dispatchers.IO) {
             embedded.read(track.uri, track.displayName, track.fileId)
         })
@@ -156,7 +150,7 @@ private fun LyricsForTrack(
         }
         read
     }
-    val current = selectLyrics(fromTags?.value, fromFolder?.value)
+    val current = selectLyrics(fromTags?.value?.content, fromFolder?.value)
     if (current == null) {
         LyricsUnavailable(loading = fromTags == null || fromFolder == null)
         return
@@ -170,8 +164,9 @@ private fun LyricsForTrack(
             item { Text(lyrics.text, style = MaterialTheme.typography.bodyLarge) }
         }
         is LyricsContent.Timed -> {
-            LyricsTimingControls(delayMs) { delayMs = it.coerceIn(-MAX_DELAY_MS, MAX_DELAY_MS) }
-            TimedLyrics(player, lyrics, delayMs, isCurrent)
+            LyricsTimingControls(fromTags?.value?.contentKey, isCurrent) { delayMs ->
+                TimedLyrics(player, lyrics, delayMs, isCurrent)
+            }
         }
     }
 }
@@ -182,24 +177,6 @@ private fun LyricsUnavailable(loading: Boolean) {
         stringResource(if (loading) R.string.lyrics_loading else R.string.lyrics_empty),
         Modifier.testTag(if (loading) "lyrics-loading" else "lyrics-empty"),
     )
-}
-
-@Composable
-private fun LyricsTimingControls(delayMs: Long, onChange: (Long) -> Unit) {
-    Text(stringResource(R.string.lyrics_delay_ms, delayMs))
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        TextButton(onClick = { onChange(delayMs - DELAY_STEP_MS) }, enabled = delayMs > -MAX_DELAY_MS) {
-            Text(stringResource(R.string.lyrics_earlier))
-        }
-        TextButton(
-            onClick = { onChange(delayMs + DELAY_STEP_MS) },
-            enabled = delayMs < MAX_DELAY_MS,
-            modifier = Modifier.testTag("lyrics-offset-later"),
-        ) { Text(stringResource(R.string.lyrics_later)) }
-        TextButton(onClick = { onChange(0L) }, enabled = delayMs != 0L) {
-            Text(stringResource(R.string.lyrics_reset_offset))
-        }
-    }
 }
 
 @OptIn(UnstableApi::class)

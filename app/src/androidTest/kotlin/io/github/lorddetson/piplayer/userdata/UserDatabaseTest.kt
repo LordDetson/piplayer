@@ -8,6 +8,7 @@ import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.lorddetson.piplayer.TestFiles
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.After
@@ -65,13 +66,71 @@ class UserDatabaseTest {
 
     @Test
     fun freshDatabaseHasWriteHistoryAndBackups() = runBlocking<Unit> {
-        assertThat(rows(database, "PRAGMA user_version")).containsExactly(listOf("11"))
+        assertThat(rows(database, "PRAGMA user_version")).containsExactly(listOf("12"))
         assertThat(rows(database, "SELECT name FROM sqlite_master WHERE name IN ('applied_change', 'tag_apply_item', " +
             "'tag_apply_progress', 'tag_backup', 'tag_write_archive', 'tag_write_refresh') ORDER BY name"))
             .containsExactly(
                 listOf("applied_change"), listOf("tag_apply_item"), listOf("tag_apply_progress"), listOf("tag_backup"),
                 listOf("tag_write_archive"), listOf("tag_write_refresh"),
             )
+    }
+
+    @Test
+    fun versionElevenPreservesEncodingAndTrackTimingKeepsItsOwnIdentity() = runBlocking<Unit> {
+        migrations.createDatabase(11).use { connection ->
+            connection.prepare(
+                "INSERT INTO track_identity (id, content_key, created_at) VALUES (7, x'0102', 1)",
+            ).use { it.step() }
+            connection.prepare(
+                "INSERT INTO track_legacy_encoding (identity_id, name, pending) VALUES (7, 'windows-1251', 0)",
+            ).use { it.step() }
+        }
+        migrations.runMigrationsAndValidate(12).close()
+        val opened = UserDatabase.open(context, file.name)
+        try {
+            assertThat(opened.trackLegacyEncodings().choice(7)?.name).isEqualTo("windows-1251")
+            execute(opened, "INSERT INTO track_identity (id, content_key, created_at) VALUES (8, x'0304', 1)")
+            execute(opened, "INSERT INTO track_lyrics_offset (identity_id, offset_ms) VALUES (8, 300)")
+        } finally {
+            opened.close()
+        }
+        val reopened = UserDatabase.open(context, file.name)
+        try {
+            assertThat(rows(reopened, "SELECT identity_id, offset_ms FROM track_lyrics_offset"))
+                .containsExactly(listOf("8", "300"))
+            assertThat(reopened.user().identitiesHoldingData()).containsExactlyInAnyOrder(7, 8)
+            execute(reopened, "DELETE FROM track_lyrics_offset WHERE identity_id = 8")
+            assertThat(reopened.user().identitiesHoldingData()).containsExactly(7)
+        } finally {
+            reopened.close()
+        }
+    }
+
+    @Test
+    fun trackOffsetsFollowTheContentWithoutCreatingAnIdentityOnReadOrReset() = runBlocking<Unit> {
+        val offsets = TrackLyricsOffsets(database) { 123L }
+        val first = "01".repeat(32)
+        val second = "02".repeat(32)
+        val other = "03".repeat(32)
+        assertThat(offsets.observe(first).first()).isZero()
+        offsets.adjust(first, null)
+        assertThat(database.identities().identities()).isEmpty()
+
+        offsets.adjust(first, 100)
+        offsets.adjust(first, 100)
+        offsets.adjust(second, -100)
+        assertThat(offsets.observe(first).first()).isEqualTo(200)
+        assertThat(offsets.observe(second).first()).isEqualTo(-100)
+        assertThat(offsets.observe(other).first()).isZero()
+        val (firstHolder, secondHolder) = database.identities().identities()
+        assertThat(firstHolder.startMs).isZero()
+        assertThat(secondHolder.startMs).isZero()
+        assertThat(database.user().identitiesHoldingData()).containsExactlyInAnyOrder(firstHolder.id, secondHolder.id)
+
+        offsets.adjust(first, null)
+        assertThat(offsets.observe(first).first()).isZero()
+        assertThat(offsets.observe(second).first()).isEqualTo(-100)
+        assertThat(database.user().identitiesHoldingData()).containsExactly(secondHolder.id)
     }
 
     @Test
