@@ -712,9 +712,10 @@ in it, by rows, whichever copy was playing; the current song is
 ### 5.1 Opening and the queue
 
 - PiPlayer advertises `ACTION_VIEW` for `content://` audio: `audio/*` and `application/ogg`, with the default
-  category. It does not advertise `file://`, because another app could name any file PiPlayer can read, and it does not
-  advertise `ACTION_SEND` or `ACTION_SEND_MULTIPLE`. Those actions are read only if an explicit intent carries one. A
-  share target for playback is not part of M1; the v1.x share target stays for identification.
+  category. It rejects `file://` because another app could name any file PiPlayer can read.
+- The Android share target uses `ACTION_SEND` for one audio file with a `content://` URI and a read grant. It opens
+  the identification review without changing the playback queue. `ACTION_SEND_MULTIPLE` is not advertised. An
+  explicit `ACTION_SEND_MULTIPLE` intent still uses the playback route below.
 - The activity is `singleTop`: a file manager sends a second file to the running activity through `onNewIntent`.
 - URIs come from `Intent.data`, `ClipData`, `EXTRA_STREAM` and an `EXTRA_STREAM` list. Their order is kept and
   duplicates are removed. Only `content://` URIs are played.

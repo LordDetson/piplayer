@@ -94,6 +94,27 @@ class ExportedComponentsTest {
         }
     }
 
+    @Test
+    fun theSharesheetFindsMainActivityForOneAudioFile() {
+        for (type in listOf("audio/mpeg", "audio/flac", "audio/ogg", "application/ogg")) {
+            val intent = Intent(Intent.ACTION_SEND).setPackage(context.packageName).setType(type)
+            val activities = context.packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+
+            assertThat(activities.map { it.activityInfo.name }).describedAs(type)
+                .containsExactly(MainActivity::class.java.name)
+        }
+    }
+
+    @Test
+    fun unrelatedAndMultipleSharesDoNotFindPiPlayer() {
+        for ((action, type) in listOf(Intent.ACTION_SEND to "text/plain", Intent.ACTION_SEND_MULTIPLE to "audio/mpeg")) {
+            val intent = Intent(action).setPackage(context.packageName).setType(type)
+            val activities = context.packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+
+            assertThat(activities.map { it.activityInfo.name }).describedAs(intent.toString()).isEmpty()
+        }
+    }
+
     private fun permissionOf(component: ComponentInfo): String? = when (component) {
         is android.content.pm.ActivityInfo -> component.permission
         is android.content.pm.ServiceInfo -> component.permission

@@ -1,10 +1,12 @@
 package io.github.lorddetson.piplayer
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -31,6 +33,14 @@ import io.github.lorddetson.piplayer.ui.theme.ThemeWindow
 class MainActivity : ComponentActivity() {
 
     private val playerViewModel: PlayerViewModel by viewModels()
+    private val identification by viewModels<IdentificationRequestViewModel>()
+    private var pickerState = IdentificationPickerState.IDLE
+    private var readyForIdentificationPicker = false
+    private val identificationPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        pickerState = pickerState.completed(selected = uri != null)
+        if (uri != null) identification.submit(uri)
+        launchPendingIdentificationPicker()
+    }
 
     private lateinit var initialAppearance: Appearance
 
@@ -46,7 +56,9 @@ class MainActivity : ComponentActivity() {
         ThemeWindow.remember(this, initialAppearance.theme)
         // The configuration's night mode follows the choice, so the bars' automatic style does too.
         enableEdgeToEdge()
+        pickerState = IdentificationPickerState.restore(savedInstanceState?.getString(IDENTIFICATION_PICKER_STATE))
         super.onCreate(savedInstanceState)
+        LauncherShortcuts.publish(this)
         val appearanceSettings = AppearanceSettings(this)
         setContent {
             val backStack = rememberNavBackStack(SongsRoute)
@@ -69,6 +81,7 @@ class MainActivity : ComponentActivity() {
                         nowPlayingLayout = appearance.nowPlayingLayout,
                         backStack = backStack,
                         nowPlayingMoodBackground = appearance.nowPlayingMoodBackground,
+                        identificationRequests = identification.results,
                     )
                 }
             }
@@ -76,7 +89,23 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) openFrom(intent)
     }
 
-    /** The activity is singleTop: a second file from a file manager comes here, not to a new activity. */
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(IDENTIFICATION_PICKER_STATE, pickerState.name)
+    }
+
+    override fun onPostResume() {
+        super.onPostResume()
+        readyForIdentificationPicker = true
+        launchPendingIdentificationPicker()
+    }
+
+    override fun onPause() {
+        readyForIdentificationPicker = false
+        super.onPause()
+    }
+
+    /** The activity is singleTop, so the next file or shortcut can arrive in the same activity. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -84,9 +113,39 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openFrom(intent: Intent?) {
-        val uris = intent?.let(OpenWith::uris).orEmpty()
+        if (intent == null) return
+        when (intent.action) {
+            Intent.ACTION_SEND -> {
+                identification.submit(SharedAudio.uri(intent))
+                return
+            }
+            Intent.ACTION_MAIN -> {
+                if (intent.hasCategory(Intent.CATEGORY_LAUNCHER) &&
+                    intent.getBooleanExtra(LauncherShortcuts.EXTRA_IDENTIFY_FILE, false)
+                ) {
+                    pickerState = pickerState.requested()
+                    launchPendingIdentificationPicker()
+                    return
+                }
+            }
+        }
+        val uris = OpenWith.uris(intent)
         if (uris.isNotEmpty()) playerViewModel.open(uris)
-        // A batch's notification opens the Fix tab (TI §8): the app takes the place asked for and forgets it.
         Places.of(intent)?.let(Places::request)
+    }
+
+    private fun launchPendingIdentificationPicker() {
+        if (!readyForIdentificationPicker || pickerState != IdentificationPickerState.PENDING) return
+        pickerState = pickerState.opened()
+        try {
+            identificationPicker.launch(SharedAudio.mimeTypes)
+        } catch (_: ActivityNotFoundException) {
+            pickerState = IdentificationPickerState.IDLE
+            identification.submit(null)
+        }
+    }
+
+    private companion object {
+        const val IDENTIFICATION_PICKER_STATE = "identificationPickerState"
     }
 }

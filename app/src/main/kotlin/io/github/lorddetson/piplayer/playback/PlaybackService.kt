@@ -36,6 +36,7 @@ import io.github.lorddetson.piplayer.library.songs.SongList
 import io.github.lorddetson.piplayer.settings.LyricsOutputClass
 import io.github.lorddetson.piplayer.settings.PlaybackOptionsStore
 import io.github.lorddetson.piplayer.tagging.write.playbackTagWriteGate
+import io.github.lorddetson.piplayer.widget.PlaybackWidgetUpdates
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
@@ -172,6 +173,7 @@ class PlaybackService : MediaLibraryService() {
         // notification (§2.3, §4.5).
         addSession(session)
         saver.start()
+        PlaybackWidgetUpdates.attach(this, sessionPlayer)
         // Queue items follow the library's values: read again each time, never from a list a screen keeps (docs/playback.md
         // §2.6, TI §7.1).
         val refresher = SessionItemRefresher(sessionPlayer, { ids -> withContext(Dispatchers.IO) { SongList.songsById(this@PlaybackService, ids) } }, mainScope)
@@ -297,6 +299,7 @@ class PlaybackService : MediaLibraryService() {
         saver?.saveNow()
         saver?.stop()
         saver = null
+        PlaybackWidgetUpdates.detach(this)
         // After the last snapshot, which keeps the progress of the playback it ends (§11.3).
         tracker?.release()
         tracker = null

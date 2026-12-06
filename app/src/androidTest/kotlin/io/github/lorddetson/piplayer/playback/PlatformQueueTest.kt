@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.os.Build
 import android.os.IBinder
 import android.view.KeyEvent
 import androidx.media3.common.Player
@@ -13,14 +14,17 @@ import androidx.media3.session.MediaController
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.lorddetson.piplayer.TestFiles
 import io.github.lorddetson.piplayer.playback.PlaybackTesting.LONG_FIXTURE
+import io.github.lorddetson.piplayer.playback.PlaybackTesting.compactItem
 import io.github.lorddetson.piplayer.playback.PlaybackTesting.connectController
 import io.github.lorddetson.piplayer.playback.PlaybackTesting.eventually
 import io.github.lorddetson.piplayer.playback.PlaybackTesting.onMain
 import io.github.lorddetson.piplayer.playback.PlaybackTesting.shell
 import io.github.lorddetson.piplayer.playback.PlaybackTesting.stopAndRelease
 import io.github.lorddetson.piplayer.playback.PlaybackTesting.tap
+import io.github.lorddetson.piplayer.playback.PlaybackTesting.throughout
 import io.github.lorddetson.piplayer.playback.PlaybackTesting.waitUntil
 import io.github.lorddetson.piplayer.ui.GrantAudioPermission
+import io.github.lorddetson.piplayer.widget.PlaybackWidgetActions
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.runBlocking
 import org.assertj.core.api.Assertions.assertThat
@@ -91,6 +95,74 @@ class PlatformQueueTest {
         )
 
         expectPlayingWithoutAQueue()
+    }
+
+    @Test
+    fun widgetPlayResumesTheStoppedServiceAndRepeatTapsDoNotTogglePlayback() {
+        writeSavedQueue()
+        val play = PlaybackWidgetActions.playPause(context, pause = false)
+        val pause = PlaybackWidgetActions.playPause(context, pause = true)
+        assertThat(play).isNotEqualTo(pause)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            assertThat(play.isImmutable).isTrue()
+            assertThat(pause.isImmutable).isTrue()
+            assertThat(pause.isBroadcast).isTrue()
+        }
+
+        play.send()
+        expectPlayingWithoutAQueue()
+        val controller = connectController()
+        try {
+            assertThat(onMain { controller.currentMediaItem?.mediaId }).isEqualTo("2")
+            play.send()
+            throughout("another Play leaves playback on", 1.seconds) { onMain { controller.isPlaying } }
+            pause.send()
+            controller.waitUntil("the widget pauses playback") { !playWhenReady }
+            pause.send()
+            throughout("another Pause leaves playback off", 1.seconds) { onMain { !controller.playWhenReady } }
+        } finally {
+            onMain { controller.release() }
+        }
+    }
+
+    @Test
+    fun widgetSkipsInAPausedQueueWithoutStartingTheService() {
+        val next = PlaybackWidgetActions.skip(context, Player.COMMAND_SEEK_TO_NEXT)
+        val previous = PlaybackWidgetActions.skip(context, Player.COMMAND_SEEK_TO_PREVIOUS)
+        val pause = PlaybackWidgetActions.playPause(context, pause = true)
+        assertThat(listOf(next, previous, pause)).doesNotHaveDuplicates()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            assertThat(listOf(next, previous, pause)).allMatch { it.isBroadcast && it.isImmutable }
+        }
+
+        val controller = connectController()
+        try {
+            // A bound service whose queue was never played has no foreground notification.
+            onMain {
+                controller.setMediaItem(compactItem(QueueRequest(startSongId = 2, startRow = 1)))
+                controller.prepare()
+            }
+            controller.waitUntil("the original song is paused and ready") {
+                playbackState == Player.STATE_READY && currentMediaItem?.mediaId == "2" && !playWhenReady
+            }
+            next.send()
+            controller.waitUntil("the next song is paused") { currentMediaItem?.mediaId == "3" && !playWhenReady }
+            previous.send()
+            controller.waitUntil("the previous song is paused") { currentMediaItem?.mediaId == "2" && !playWhenReady }
+            assertThat(PlaybackService.isRunningForTests).isTrue()
+        } finally {
+            onMain { controller.release() }
+        }
+        eventually("the service stops when the controller unbinds", timeout = 3.seconds) { !PlaybackService.isRunningForTests }
+    }
+
+    @Test
+    fun staleWidgetPauseAndSkipsLeaveAStoppedServiceStopped() {
+        PlaybackWidgetActions.playPause(context, pause = true).send()
+        PlaybackWidgetActions.skip(context, Player.COMMAND_SEEK_TO_NEXT).send()
+        PlaybackWidgetActions.skip(context, Player.COMMAND_SEEK_TO_PREVIOUS).send()
+
+        throughout("the stale controls do not start playback service", 1.seconds) { !PlaybackService.isRunningForTests }
     }
 
     @Test

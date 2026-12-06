@@ -7,8 +7,8 @@ import androidx.core.content.IntentCompat
 
 /**
  * The files an open-with intent carries (docs/playback.md §5.1). Only `content://` is accepted: a `file://` URI from
- * another app could name any file PiPlayer can read, while a content provider grants exactly the file it chose. The
- * manifest advertises only `ACTION_VIEW`; the send actions are read too when an explicit intent carries one.
+ * another app could name any file PiPlayer can read, while a content provider grants exactly the file it chose.
+ * MainActivity directs single-file shares to identification before it reaches this playback path.
  */
 object OpenWith {
 

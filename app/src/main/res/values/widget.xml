@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="widget_compact_width">180dp</dimen>
+    <dimen name="widget_compact_height">124dp</dimen>
+    <dimen name="widget_wide_width">300dp</dimen>
+
+    <color name="widget_background">#192321</color>
+    <color name="widget_primary_text">#F1F8F4</color>
+    <color name="widget_secondary_text">#C5D6CE</color>
+    <color name="widget_artwork_background">#BAD7C7</color>
+
+    <string name="widget_empty">Nothing playing</string>
+</resources>

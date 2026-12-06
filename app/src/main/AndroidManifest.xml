@@ -58,6 +58,12 @@
                     android:mimeType="application/ogg"
                     android:scheme="content" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="audio/*" />
+                <data android:mimeType="application/ogg" />
+            </intent-filter>
         </activity>
 
         <!-- Exported: the system, Bluetooth, watches, cars and other apps control playback through its session. -->
@@ -87,6 +93,18 @@
         <receiver
             android:name=".notifications.BatchActionReceiver"
             android:exported="false" />
+
+        <receiver
+            android:name=".widget.PlaybackWidgetProvider"
+            android:exported="false"
+            android:label="@string/player_now_playing">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/playback_widget_info" />
+        </receiver>
 
         <service
             android:name=".tagging.write.BatchTagApplyService"

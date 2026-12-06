@@ -2,6 +2,8 @@ package io.github.lorddetson.piplayer.ui
 
 import android.content.ActivityNotFoundException
 import android.content.Context
+import android.net.Uri
+import android.widget.Toast
 import androidx.compose.runtime.DisposableEffect
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.NavEntryDecorator
@@ -64,6 +66,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -267,6 +271,7 @@ fun PiPlayerApp(
     nowPlayingLayout: NowPlayingLayout = NowPlayingLayout.STANDARD,
     backStack: MutableList<NavKey> = rememberNavBackStack(SongsRoute),
     nowPlayingMoodBackground: Boolean = true,
+    identificationRequests: Flow<Uri?> = emptyFlow(),
 ) {
     val player by viewModel.player.collectAsStateWithLifecycle()
     val cover by viewModel.cover.collectAsStateWithLifecycle()
@@ -301,10 +306,14 @@ fun PiPlayerApp(
     }
     // Details open over whatever shows, Now Playing included, so that back returns there (docs/library.md §18.1).
     val showDetails = { route: TrackDetailsRoute -> if (backStack.lastOrNull() != route) backStack.add(route) }
-    // A batch's notification asks for the Fix tab (TI §8, PIM-21): the place becomes the base of the stack once.
+    val showNowPlaying: () -> Unit = { if (backStack.lastOrNull() != NowPlayingRoute) backStack.add(NowPlayingRoute) }
+    // A batch notification opens Fix at the base. The widget and launcher shortcut open Now Playing over the current page.
     val requestedPlace by Places.requested.collectAsStateWithLifecycle()
     LaunchedEffect(requestedPlace) {
-        if (requestedPlace == Places.FIX && Places.take(Places.FIX)) switchTo(FixRoute)
+        when (requestedPlace) {
+            Places.FIX -> if (Places.take(Places.FIX)) switchTo(FixRoute)
+            Places.NOW_PLAYING -> if (Places.take(Places.NOW_PLAYING)) showNowPlaying()
+        }
     }
     // The review opens over whatever shows too, Now Playing and details included (TI §1).
     val identify = remember {
@@ -316,6 +325,13 @@ fun PiPlayerApp(
             if (backStack.lastOrNull() != route) backStack.add(route)
         }
     }
+    val context = LocalContext.current
+    LaunchedEffect(identificationRequests, context) {
+        identificationRequests.collect { uri ->
+            if (uri == null) Toast.makeText(context, R.string.open_files_failed, Toast.LENGTH_SHORT).show()
+            else identify(IdentifyTarget.Opened(uri.toString()))
+        }
+    }
     // Now Playing's metadata badge reads the library and opens a song's details (docs/library.md §18.7).
     val appContext = LocalContext.current.applicationContext
     val badges = remember { BadgeHost({ MetadataBadges.of(appContext, it) }, { showDetails(TrackDetailsRoute(fileId = it)) }) }
@@ -323,7 +339,6 @@ fun PiPlayerApp(
     val identifyDecorator = remember {
         NavEntryDecorator<NavKey> { entry -> CompositionLocalProvider(LocalIdentify provides identify, LocalBadgeHost provides badges) { entry.Content() } }
     }
-    val context = LocalContext.current
     val currentMediaId = rememberCurrentMediaId(player)
     // An added entry plays a library song too (docs/playback.md §9.4).
     val currentSongId = currentMediaId?.let(QueueIds::fileId)
@@ -378,7 +393,7 @@ fun PiPlayerApp(
         playSnapshot = viewModel::playSnapshot,
         shuffle = viewModel::shuffle,
         addToQueue = viewModel::addToQueue,
-        openNowPlaying = { if (backStack.lastOrNull() != NowPlayingRoute) backStack.add(NowPlayingRoute) },
+        openNowPlaying = showNowPlaying,
         openAlbum = menu.openAlbum,
         openArtist = menu.openArtist,
         openFolder = menu.openFolder,
