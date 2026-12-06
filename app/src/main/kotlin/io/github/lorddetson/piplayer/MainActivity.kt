@@ -36,7 +36,11 @@ class MainActivity : ComponentActivity() {
     private val identification by viewModels<IdentificationRequestViewModel>()
     private var pickerState = IdentificationPickerState.IDLE
     private var readyForIdentificationPicker = false
-    private val identificationPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    private val identificationPicker = activityResultRegistry.register(
+        IDENTIFICATION_PICKER_KEY,
+        this,
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
         pickerState = pickerState.completed(selected = uri != null)
         if (uri != null) identification.submit(uri)
         launchPendingIdentificationPicker()
@@ -146,6 +150,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private companion object {
+        const val IDENTIFICATION_PICKER_KEY = "piplayer.identificationPicker"
         const val IDENTIFICATION_PICKER_STATE = "identificationPickerState"
     }
 }
