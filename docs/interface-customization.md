@@ -260,6 +260,10 @@ export. The importer validates the package and the resulting model. A rejected p
 layouts and other preferences intact. Applying a package retains the previous appearance for undo. At render time,
 an already saved theme that can no longer be displayed uses the standard presentation.
 
+Save [the Forest example](examples/forest-theme.json) as a JSON file and open it with **Import theme package**.
+It uses the same palette in both orientations, with Minimal Now Playing in portrait and Expanded Now Playing in
+landscape. The example uses version 12 and refers to built-in assets only.
+
 A shared data package carries declarative settings and assets. The forum build's executable plugins are tracked
 by PIM-101. Their format and permissions are decided independently.
 

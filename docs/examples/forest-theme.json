@@ -1,0 +1,13 @@
+{
+  "version": 12,
+  "name": "Forest",
+  "base": "graphite",
+  "palette": {
+    "accentRgb": 7847843,
+    "backgroundRgb": 1055274
+  },
+  "layout": "minimal",
+  "landscape": {
+    "layout": "expanded"
+  }
+}
