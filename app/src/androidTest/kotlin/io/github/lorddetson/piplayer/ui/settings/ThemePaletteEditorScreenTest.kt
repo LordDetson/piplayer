@@ -75,6 +75,9 @@ import io.github.lorddetson.piplayer.settings.librarytabs.CustomTabsSettings
 import io.github.lorddetson.piplayer.settings.librarytabs.LibraryTabsSettings
 import io.github.lorddetson.piplayer.settings.miniPlayerPanels
 import io.github.lorddetson.piplayer.settings.nowPlayingPanels
+import io.github.lorddetson.piplayer.ui.player.NOW_PLAYING_COVER_ID
+import io.github.lorddetson.piplayer.ui.player.nextCoverGesture
+import io.github.lorddetson.piplayer.ui.player.previousCoverGesture
 import io.github.lorddetson.piplayer.ui.theme.PiPlayerTheme
 import java.io.File
 import kotlinx.coroutines.flow.first
@@ -226,9 +229,8 @@ class ThemePaletteEditorScreenTest {
             nowPlayingPanels.forContext(context).edit(source.id) { it.copy(hidden = it.hidden + NowPlayingElement.FAVORITE) }
             miniPlayerPanels.forContext(context).edit(source.id) { it.copy(hidden = it.hidden + MiniPlayerElement.COVER) }
             bottomNavigationLayouts.forContext(context).edit(source.id) { it.hide(BottomDestination.SEARCH) }
-            val target = "now_playing:cover"
             val binding = UiGestureBinding(
-                UiGestureSlot(UiGestureTarget.component(target), UiGesture.builtIn(UiBuiltInGesture.TRIPLE_TAP)),
+                UiGestureSlot(UiGestureTarget.component(NOW_PLAYING_COVER_ID), UiGesture.builtIn(UiBuiltInGesture.TRIPLE_TAP)),
                 UiGestureAction(UiGestureActionId.PLAY_PAUSE),
             )
             val surface = UiSurface.NOW_PLAYING
@@ -236,9 +238,9 @@ class ThemePaletteEditorScreenTest {
             assertThat(UiCanvasSettings(context).saveGestures(
                 source.id,
                 surface,
-                UiCanvasLayout(emptyList(), snapping = false),
+                UiCanvasLayout(emptyList(), hiddenStock = emptySet(), snapping = false),
                 profile,
-                UiGestureEnvironment(setOf(target), emptyList(), emptyList()),
+                UiGestureEnvironment(setOf(NOW_PLAYING_COVER_ID), emptyList(), listOf(previousCoverGesture, nextCoverGesture)),
             )).isTrue()
             settings.exportThemePackage { it.stored }.also {
                 assertThat(it.panel?.tabs?.visible?.first()).isEqualTo(tab)
