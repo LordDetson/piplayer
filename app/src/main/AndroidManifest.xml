@@ -25,6 +25,7 @@
         </intent>
     </queries>
 
+    <!-- Android Auto uses PlaybackService for media-session search. PiPlayer exposes no separate public voice action. -->
     <application
         android:name=".PiPlayerApplication"
         android:allowBackup="true"
@@ -36,8 +37,13 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.PiPlayer"
         android:enableOnBackInvokedCallback="true"
+        tools:ignore="MissingIntentFilterForMediaSearch"
         tools:targetApi="33">
         <!-- Predictive back on Android 13 to 15 too: targetSdk 36 makes it the default only from Android 16. -->
+
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
 
         <activity
             android:name=".MainActivity"

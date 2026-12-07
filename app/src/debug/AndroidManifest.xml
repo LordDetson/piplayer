@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
-    <application>
+    <!-- Lint checks this application element separately from the main manifest. -->
+    <application tools:ignore="MissingIntentFilterForMediaSearch">
         <!-- Crash on purpose, each in a process of its own, for CrashEndToEndTest (docs/playback.md §7.4). -->
         <service
             android:name=".crash.JavaCrashService"
