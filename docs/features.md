@@ -58,20 +58,18 @@ The `later` tag identifies work planned without a date.
 - Headset and Bluetooth buttons: play/pause, next, previous; a double press skips forward. `M1`
 - Background playback that survives screen off; after the process is killed, the queue and position are restored. `M1`
 - Device sound effects and system equalizers attach to PiPlayer's audio session. `M1`
-- An Equalizer entry that opens the device's effect panel for PiPlayer's audio session, shown only when the device
-  has one. `M1`
+- The Android equalizer opens the device's effect panel for PiPlayer's audio session when available. `M1`
 - Shuffle, repeat off/all/one; previous returns to the start of the track after its first few seconds, otherwise
   to the previous track. `M1`
 - Sleep timer with an optional "finish the current track" mode and a short fade-out. `M1`
 - "Stop after current track" toggle, independent of the sleep timer. `M1`
 - Shuffle keeps "play next" items next (own shuffle order). `M2a`
-- A basic equalizer on the platform effect attached to PiPlayer's session, for devices without an effect panel;
-  bands and quality depend on the device. `M5`
+
 - ReplayGain from tags: track, album and automatic modes, preamp, peak protection, Opus R128 values. `M5`
 - Speed and pitch control, optional silence skipping. `M5`
 - A-B repeat: loop a section of the current track between two marks. `M5`
 - Fades on play, pause and seek. `M5`
-- Own equalizer: 10-band graphic EQ, bass and treble, presets, parametric text import, headroom and limiter. `M5`
+- Own equalizer with simple and advanced modes: 10-band graphic EQ, bass and treble, presets, editable parametric and GraphicEQ imports, preamp and limiter. `M5`
 - Car and headset command filters (stray play commands after connecting, triple press) with a command log. `M5`
 - Optional resume when headphones or a Bluetooth output connect while PiPlayer is running. `M5`
 - Bundled decoders for lossless formats the device cannot play, ALAC first. `M5`
@@ -380,7 +378,7 @@ The 20 November 2026 decision adds all 13 issues from PIM-6 to the first public 
 estimate after the features are specified. For a new personal Play developer account, allow for at least 14 days of
 closed testing once the required testers have opted in.
 
-- Gestures, adaptive layouts, the basic platform equalizer, the accessibility audit and translation pass, About,
+- Gestures, adaptive layouts, equalizer controls, the accessibility audit and translation pass, About,
   problem reports, backup rules, the opt-in update notice, startup and list performance work.
 - Re-check thresholds on the full corpus (TI §11), privacy policy, store data-safety and foreground-service
   declarations, a fresh check of third-party terms (TI §9), a check that Google Play's payments policy allows the
@@ -423,8 +421,8 @@ closed testing once the required testers have opted in.
 
 The 1.0 release includes the features below, the earlier milestones, and the rest of M5. The former cut-line items
 remain in the 1.0 scope: M3U8 import and export, the planned smart lists, cover picker sources and images from the
-device, tablet and foldable layouts, device-transfer re-attachment by content key, batch change history, and the
-basic platform equalizer.
+device, tablet and foldable layouts, device-transfer re-attachment by content key, batch change history, and
+PiPlayer equalizer controls.
 
 1. Internet radio (PIM-10): station directory, own stream URLs, favorites and the current title.
    The first Google Play release includes radio in its AAB as an on-demand Play Feature Delivery module.

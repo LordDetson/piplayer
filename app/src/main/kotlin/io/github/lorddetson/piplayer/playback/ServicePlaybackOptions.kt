@@ -31,7 +31,7 @@ internal class ServicePlaybackOptions(
     private val player: ExoPlayer,
     private val store: PlaybackOptionsStore,
     private val scope: CoroutineScope,
-    private val applyAudioEffects: (PlaybackOptions) -> Unit = {},
+    private val applyAudioEffects: suspend (PlaybackOptions) -> Unit = {},
 ) : Player.Listener {
     private val updates = Mutex()
     private var saved = PlaybackOptions.DEFAULT
@@ -41,7 +41,7 @@ internal class ServicePlaybackOptions(
         // Connections and restored queues must see the saved parameters on their first observation.
         saved = runBlocking(Dispatchers.IO) { current() } ?: PlaybackOptions.DEFAULT
         apply(saved)
-        applyAudioEffects(saved)
+        runBlocking { applyAudioEffects(saved) }
         player.addListener(this)
         scope.launch {
             store.changes.catch { error ->
@@ -49,7 +49,7 @@ internal class ServicePlaybackOptions(
                 Log.w(TAG, "Could not observe playback options", error)
             }.collect {
                 // Read the latest value under the lock. Even a repeated emission may follow an intermediate snapshot.
-                updates.withLock { current()?.let(::accept) }
+                updates.withLock { current()?.let { accept(it) } }
             }
         }
     }
@@ -112,10 +112,12 @@ internal class ServicePlaybackOptions(
         null
     }
 
-    private fun accept(options: PlaybackOptions, speed: Boolean = false, pitch: Boolean = false, skip: Boolean = false) {
+    private suspend fun accept(options: PlaybackOptions, speed: Boolean = false, pitch: Boolean = false, skip: Boolean = false) {
         val previous = saved
         saved = options
-        if (options.replayGain != previous.replayGain || options.transportFades != previous.transportFades) {
+        if (options.replayGain != previous.replayGain || options.equalizer != previous.equalizer ||
+            options.transportFades != previous.transportFades
+        ) {
             // The render path distinguishes local and radio streams even when both have pending audio.
             applyAudioEffects(options)
         }

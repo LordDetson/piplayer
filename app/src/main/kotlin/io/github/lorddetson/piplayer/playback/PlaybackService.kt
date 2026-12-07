@@ -94,7 +94,7 @@ class PlaybackService : MediaLibraryService() {
         replayGainPlayer = player
         val sessionPlayer = SessionPlayer(player, fadeOutput)
         val playbackOptions = ServicePlaybackOptions(player, PlaybackOptionsStore(this), mainScope) { options ->
-            replayGain.options = options.replayGain
+            replayGain.updateOptions(options.replayGain, options.equalizer)
             sessionPlayer.setTransportFadesEnabled(options.transportFades)
         }
         playbackOptions.start()

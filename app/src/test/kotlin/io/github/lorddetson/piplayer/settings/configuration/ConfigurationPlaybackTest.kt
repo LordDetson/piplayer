@@ -28,7 +28,7 @@ class ConfigurationPlaybackTest {
         assertThat(store.apply(preview)).isInstanceOf(ConfigurationWriteResult.Applied::class.java)
 
         val exported = parseObject(store.export().decodeToString())
-        assertThat(exported["version"]).isEqualTo(parseObject("""{"version":6}""")["version"])
+        assertThat(exported["version"]).isEqualTo(parseObject("""{"version":7}""")["version"])
         assertThat(exported.getValue("playback").jsonObject["lyricsOffsetMs"])
             .isEqualTo(parseObject("""{"lyricsOffsetMs":-700}""")["lyricsOffsetMs"])
     }

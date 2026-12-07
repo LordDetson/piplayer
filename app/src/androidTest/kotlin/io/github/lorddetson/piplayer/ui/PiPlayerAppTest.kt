@@ -518,6 +518,28 @@ class PiPlayerAppTest {
         compose.waitUntil(timeoutMillis = 5_000) { playbackOptions() == PlaybackOptions.DEFAULT }
     }
 
+    @Test
+    fun theNowPlayingEqualizerOpensSimpleModeAndSharesSettingsWithAdvancedMode() = withPlaybackOptionsFixture {
+        withStockPlayerTheme(context, "now_playing_panel_", "ui_canvas_", "equalizer_") {
+            playAndPause("Alpha")
+            openNowPlaying()
+            compose.onNode(hasContentDescription(text(R.string.player_equalizer)) and inNowPlaying)
+                .performScrollTo().performClick()
+            compose.onNodeWithTag("equalizer-sheet").assertIsDisplayed()
+            val mode = compose.onNodeWithTag("equalizer-advanced")
+            val enabled = compose.onNodeWithTag("equalizer-enabled")
+            mode.assertIsOff()
+            enabled.assertIsOff().performClick()
+            enabled.assertIsOn()
+            mode.performClick()
+            mode.assertIsOn()
+            enabled.assertIsOn()
+            mode.performClick()
+            mode.assertIsOff()
+            enabled.assertIsOn()
+        }
+    }
+
     private fun openPlaybackOptions() {
         compose.onNodeWithTag(PlayerTags.MORE).performScrollTo().performClick()
         compose.onNodeWithTag("playback-options-menu").assertIsDisplayed().performClick()
@@ -859,7 +881,7 @@ class PiPlayerAppTest {
     }
 
     @Test
-    fun theEqualizerButtonOpensTheDevicesPanelForPiPlayersSession() {
+    fun theEqualizerSheetCanOpenTheDevicesPanelForPiPlayersSession() {
         assumeTrue("this device has an effect panel", EqualizerPanel.isAvailable(compose.activity))
         playAndPause("Alpha")
         openNowPlaying()
@@ -877,7 +899,8 @@ class PiPlayerAppTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.addMonitor(monitor)
         try {
-            compose.onNode(hasContentDescription(text(R.string.player_equalizer))).performClick()
+            compose.onNode(hasContentDescription(text(R.string.player_equalizer)) and inNowPlaying).performClick()
+            compose.onNodeWithTag("equalizer-system-panel").assertIsDisplayed().performClick()
 
             compose.waitUntil(timeoutMillis = 5_000) { started != null }
             assertThat(started!!.getIntExtra(AudioEffect.EXTRA_AUDIO_SESSION, 0)).isEqualTo(sessionId).isNotZero()

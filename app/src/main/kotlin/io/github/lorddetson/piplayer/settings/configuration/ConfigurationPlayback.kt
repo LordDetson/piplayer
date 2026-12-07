@@ -4,6 +4,9 @@ import io.github.lorddetson.piplayer.settings.LyricsOffset
 import io.github.lorddetson.piplayer.settings.PlaybackOptions
 import io.github.lorddetson.piplayer.settings.ReplayGainMode
 import io.github.lorddetson.piplayer.settings.ReplayGainOptions
+import io.github.lorddetson.piplayer.settings.equalizer.EqualizerOptions
+import io.github.lorddetson.piplayer.settings.equalizer.equalizerJson
+import io.github.lorddetson.piplayer.settings.equalizer.readEqualizer
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -16,6 +19,7 @@ internal data class PlaybackOptionsPatch(
     val replayGain: ReplayGainPatch = ReplayGainPatch(),
     val transportFades: Boolean? = null,
     val lyricsOffsetMs: Int? = null,
+    val equalizer: EqualizerOptions? = null,
 ) {
     val hasAudioEffects: Boolean get() = transportFades != null || replayGain != ReplayGainPatch()
 
@@ -23,7 +27,8 @@ internal data class PlaybackOptionsPatch(
         get() = (speedPercent == null || speedPercent in PlaybackOptions.MIN_SPEED_PERCENT..PlaybackOptions.MAX_SPEED_PERCENT) &&
             (pitchSemitones == null || pitchSemitones in PlaybackOptions.MIN_PITCH_SEMITONES..PlaybackOptions.MAX_PITCH_SEMITONES) &&
             (replayGain.preampDb == null || replayGain.preampDb in ReplayGainOptions.preampRange) &&
-            (lyricsOffsetMs == null || LyricsOffset.isValid(lyricsOffsetMs))
+            (lyricsOffsetMs == null || LyricsOffset.isValid(lyricsOffsetMs)) &&
+            (equalizer == null || equalizer.isValid)
 }
 
 internal data class ReplayGainPatch(
@@ -47,13 +52,22 @@ internal fun playbackOptionsJson(patch: PlaybackOptionsPatch): JsonObject {
         }
         patch.transportFades?.let { put("transportFades", it) }
         patch.lyricsOffsetMs?.let { put("lyricsOffsetMs", it) }
+        patch.equalizer?.let { put("equalizer", equalizerJson(it)) }
     }
 }
 
-internal fun readPlaybackOptions(value: JsonElement, allowAudioEffects: Boolean, allowLyricsTiming: Boolean): PlaybackOptionsPatch {
-    val fields = value.documentObject("speedPercent", "pitchSemitones", "skipSilence", "replayGain", "transportFades", "lyricsOffsetMs")
+internal fun readPlaybackOptions(
+    value: JsonElement,
+    allowAudioEffects: Boolean,
+    allowLyricsTiming: Boolean,
+    allowEqualizer: Boolean,
+): PlaybackOptionsPatch {
+    val fields = value.documentObject(
+        "speedPercent", "pitchSemitones", "skipSilence", "replayGain", "transportFades", "lyricsOffsetMs", "equalizer",
+    )
     require(allowAudioEffects || "replayGain" !in fields && "transportFades" !in fields)
     require(allowLyricsTiming || "lyricsOffsetMs" !in fields)
+    require(allowEqualizer || "equalizer" !in fields)
     val gain = fields["replayGain"]?.documentObject("mode", "preampDb", "preventClipping").orEmpty()
     return PlaybackOptionsPatch(
         speedPercent = fields["speedPercent"]?.documentInt(),
@@ -66,5 +80,6 @@ internal fun readPlaybackOptions(value: JsonElement, allowAudioEffects: Boolean,
         ),
         transportFades = fields["transportFades"]?.documentBoolean(),
         lyricsOffsetMs = fields["lyricsOffsetMs"]?.documentInt(),
+        equalizer = fields["equalizer"]?.let(::readEqualizer),
     ).also { require(it.isValid) }
 }

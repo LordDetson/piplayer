@@ -175,10 +175,10 @@ class ConfigurationSettingsScreenTest {
         click("configuration_export")
         await("configuration_status")
         val exported = Json.parseToJsonElement(document.readText()).jsonObject
-        assertThat(exported.getValue("version")).isEqualTo(JsonPrimitive(6))
+        assertThat(exported.getValue("version")).isEqualTo(JsonPrimitive(7))
         val exportedPlayback = exported.getValue("playback").jsonObject
         assertThat(exportedPlayback.keys).containsExactlyInAnyOrder(
-            "speedPercent", "pitchSemitones", "skipSilence", "replayGain", "transportFades", "lyricsOffsetMs",
+            "speedPercent", "pitchSemitones", "skipSilence", "replayGain", "transportFades", "lyricsOffsetMs", "equalizer",
         )
         assertThat(exportedPlayback.getValue("lyricsOffsetMs")).isEqualTo(JsonPrimitive(0))
         val exportedLibrary = exported.getValue("library").jsonObject

@@ -54,6 +54,7 @@ internal object ConfigurationCodec {
     private const val PORTABLE_OPTIONS_VERSION = 4
     private const val AUDIO_EFFECTS_VERSION = 5
     private const val LYRICS_TIMING_VERSION = 6
+    private const val EQUALIZER_VERSION = 7
     private const val BUILT_IN = "built_in"
 
     private val languages = mapOf(AppLanguage.SYSTEM to "system", AppLanguage.ENGLISH to "en", AppLanguage.RUSSIAN to "ru")
@@ -92,6 +93,7 @@ internal object ConfigurationCodec {
                 patch.appearance.savedThemes.values.asSequence().map(SavedThemePatch::layout))
                 .any { it.shapes != null || it.libraryRows != null }
             add("version", when {
+                patch.playback.equalizer != null -> EQUALIZER_VERSION
                 patch.playback.lyricsOffsetMs != null -> LYRICS_TIMING_VERSION
                 patch.playback.hasAudioEffects -> AUDIO_EFFECTS_VERSION
                 hasThemeOptions || patch.playback != PlaybackOptionsPatch() -> PORTABLE_OPTIONS_VERSION
@@ -133,7 +135,7 @@ internal object ConfigurationCodec {
             val text = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes, 0, length)).toString()
             val document = ConfigurationJsonReader(text).read()
             val version = document["version"]?.documentInt() ?: return ConfigurationRead.Invalid
-            if (version !in BASE_VERSION..LYRICS_TIMING_VERSION) return ConfigurationRead.UnsupportedVersion
+            if (version !in BASE_VERSION..EQUALIZER_VERSION) return ConfigurationRead.UnsupportedVersion
             ConfigurationRead.Loaded(readPatch(document, version))
         } catch (_: CharacterCodingException) {
             ConfigurationRead.Invalid
@@ -178,7 +180,9 @@ internal object ConfigurationCodec {
                 finishTrack = timer["finishTrack"]?.documentBoolean(),
             ),
             playback = root["playback"]?.let {
-                readPlaybackOptions(it, version >= AUDIO_EFFECTS_VERSION, version >= LYRICS_TIMING_VERSION)
+                readPlaybackOptions(
+                    it, version >= AUDIO_EFFECTS_VERSION, version >= LYRICS_TIMING_VERSION, version >= EQUALIZER_VERSION,
+                )
             } ?: PlaybackOptionsPatch(),
             appearance = root["appearance"]?.let {
                 readAppearance(it, library.customTabs.keys.takeIf { allowCustomTabs }, version)

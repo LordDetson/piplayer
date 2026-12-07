@@ -791,8 +791,8 @@ PiPlayer is in the background, force stop and reopen, and open a file whose temp
 ### 6.1 Buttons
 
 - Now Playing has a second row under its controls: the sleep timer, "Stop after current track" and the Equalizer.
-  The timer button shows the time left next to its icon while a timer runs. The Equalizer button shows only when the
-  device has an effect panel; PiPlayer checks again whenever the screen resumes, since a panel app can come and go.
+  The timer button shows the time left next to its icon while a timer runs. The Equalizer button always opens
+  PiPlayer's own controls (§6.9) and retains its `now:equalizer` customization identifier.
 
 ### 6.2 Setting the sleep timer
 
@@ -855,9 +855,10 @@ PiPlayer is in the background, force stop and reopen, and open a file whose temp
   effect apps in the background.
 - Effects belong to the session, not to a song, so they stay across songs, gapless joins and format changes. Offload
   stays off. A multichannel file played on an external output without a mixer (HDMI, some USB) may play without them.
-- The Equalizer button opens the device's panel (`ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL`) for PiPlayer's session,
-  started for a result as the panel requires. The manifest declares the action under `<queries>`, which PiPlayer needs
-  to see whether a panel exists. On the owner's S24 Ultra the panel is Samsung's SoundAlive, and no app there declares a
+- "Open Android equalizer" inside PiPlayer's equalizer opens the device's panel
+  (`ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL`) for PiPlayer's session. PiPlayer starts it for a result and checks
+  whether the device offers a panel each time the app resumes. The manifest declares the action under `<queries>` to
+  see whether a panel exists. On the owner's S24 Ultra the panel is Samsung's SoundAlive, and no app there declares a
   receiver for the session announcements (Samsung's own effects presumably apply to the whole output; to be heard on
   the phone). The emulators have AOSP's MusicFX, which opens PiPlayer's session on the announcement.
 
@@ -876,18 +877,59 @@ late tick after deep sleep, a pause or cancel during the fade, finish-track mode
 Instrumented tests on the API 30, 36 and 37 emulators:
 
 - The sheet and buttons on a test player: wheels, chips longest first, the outlined chip, Start disabled at 0:00, a
-  start sends the time and the checkbox, the running timer with its time left and cancel, the toggle, the Equalizer
-  button only with a panel; labels and states.
+  start sends the time and the checkbox, the running timer with its time left and cancel, the toggle, and the
+  labels and states. The Equalizer opens PiPlayer's controls, which share their active settings between modes.
 - Through the service: a short timer fades and pauses at its time with the volume restored and the queue and position
   kept; a pause during the fade ends the timer; finish-track mode stops at the song's end on the next song; stop after current stops
   at the end of the song on the next song at its start, turns itself off, and play goes on from there; a skip keeps it
   and it stops after the song skipped to; repeat one stops on the same song; the last song stays at its end; the commands are
   refused for other apps and the notification's controller; the state reaches only PiPlayer's controllers.
 - The session is announced with PiPlayer's package and session ID and closed when the service is destroyed; the
-  Equalizer button starts the panel intent for PiPlayer's session (intercepted).
+  separate Android equalizer button starts the panel intent for PiPlayer's session (intercepted).
 
 By hand on the phone: a 5-minute timer with the screen off, the fade by ear (also during a navigation prompt and over
-Bluetooth), stop after current, and the Equalizer button opening SoundAlive.
+Bluetooth), stop after current, and opening SoundAlive from PiPlayer's equalizer.
+
+### 6.9 PiPlayer equalizer (PIM-39)
+
+The Equalizer opens in its simple mode on first use. Both modes control the same enable switch, preset selection,
+bass and treble. Advanced mode adds preamp, clipping protection and the curve editor. The built-in curve has ten
+bands at 31.25, 62.5, 125, 250, 500, 1000, 2000, 4000, 8000 and 16000 Hz. The parametric editor adds, edits,
+enables and removes filters by type, frequency, and the gain and width fields that apply to that filter. Imported
+octave bandwidth and shelf corner frequencies remain editable. An imported GraphicEQ response keeps each
+frequency point editable. Native and Android equalizers can be active together.
+
+PiPlayer applies its equalizer to the decoded PCM16 stream for music, radio and preview playback. The existing
+decoder and sink can convert higher-precision PCM before the equalizer. Encoded passthrough keeps its direct
+output path and bypasses PiPlayer's equalizer. PiPlayer bypasses filters whose calculated center frequency is at or above the stream's Nyquist frequency. GraphicEQ uses a finite filter to approximate the saved response, which smooths details narrower
+than its frequency resolution.
+
+Bass and treble each accept -15 to +15 dB. Preamp accepts -60 to +24 dB and the limiter is on by default. Curve
+gain accepts -24 to +24 dB, editable frequency 10 to 24000 Hz, Q 0.1 to 20 (30 for notch filters), and octave
+bandwidth 0.05 to 6. Parametric curves accept up to
+128 filters. GraphicEQ sorts up to 512 distinct frequency points and interpolates linearly on a logarithmic
+frequency axis. The endpoints extend to the frequency range edges at constant gain.
+
+The file picker opens UTF-8 GraphicEQ, Equalizer APO and PiPlayer presets. GraphicEQ uses semicolon-separated
+frequency and gain pairs. Equalizer APO import accepts a static chain shared by all channels. It sums preamp
+lines in dB and accepts comments, numbered or unnumbered filters, and filters marked off. It supports
+`PK`, `PEQ`, `Modal`, `LP`/`LPQ`, `HP`/`HPQ`, `BP`, `NO`, `AP`, and the `LS`/`LSC` and `HS`/`HSC`
+shelves. The playback sample rate determines the response of filters using `BW Oct`. Shelf filters
+accept Q or a slope in dB per octave. `LS` and `HS` use a corner frequency when Q or slope is specified
+and a center frequency when neither is supplied. Frequencies accept a dot or comma as the decimal mark
+and an optional nonbreaking space between thousands groups. For example, `20.125` and `20,125` both
+represent 20.125 Hz.
+
+Import validates the complete file before applying settings. Script directives such as `Include`, `Device`,
+`Channel`, `Convolution` and coefficient-based IIR are rejected, along with mixed curve types, out-of-range
+values and unsupported PiPlayer preset versions.
+[Equalizer APO configuration reference](https://sourceforge.net/p/equalizerapo/wiki/Configuration%20reference/#filter)
+
+Saved presets hold a name, stable UUID and complete equalizer snapshot independently of the current settings.
+A saved preset can be selected, renamed, updated from current settings, deleted and exported from Manage saved
+presets. The standalone JSON uses `format: "piplayer-equalizer"`, `version: 1` and a `preset` object with
+`id`, `name` and `equalizer`. Import adds and applies a valid named preset together. An existing preset with
+the same ID or name must exactly match before it can be applied without adding a copy.
 
 ## 7. Crash reports (M1 step 7)
 

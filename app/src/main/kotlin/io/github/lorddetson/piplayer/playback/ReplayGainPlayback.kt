@@ -20,21 +20,29 @@ import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import io.github.lorddetson.piplayer.library.songs.Song
 import io.github.lorddetson.piplayer.library.values.IndexedReplayGain
 import io.github.lorddetson.piplayer.settings.ReplayGainOptions
+import io.github.lorddetson.piplayer.settings.equalizer.EqualizerOptions
 import java.nio.ByteBuffer
-import kotlin.math.roundToInt
 
 internal data class ReplayGainItem(val albumKey: String?, val indexedGain: IndexedReplayGain? = null)
 
 internal fun Song.replayGainItem(): ReplayGainItem? =
     if (albumKey == null && indexedGain == null) null else ReplayGainItem(albumKey, indexedGain)
 
-/** Shared by local playback and snippets. Its processor and sink are confined to the playback thread. */
+/** PCM effects shared by the service and snippets. Its processor and sink are confined to the playback thread. */
 @OptIn(UnstableApi::class)
 internal class ReplayGainPlayback {
-    @Volatile var options = ReplayGainOptions()
+    @Volatile private var processing = ProcessingOptions()
+    @Volatile private var activeSampleRate = 0
     @Volatile var shuffleEnabled = false
     @Volatile var snippetUsesAlbum = false
     @Volatile var queueTimeline: Timeline? = null
+
+    suspend fun updateOptions(replayGain: ReplayGainOptions, equalizer: EqualizerOptions) {
+        val selected = processing
+        if (replayGain == selected.replayGain && equalizer == selected.equalizer.options) return
+        val prepared = selected.equalizer.updated(equalizer, activeSampleRate)
+        processing = ProcessingOptions(replayGain, prepared)
+    }
 
     /** Keep the actual input period and its gain with the format Media3 queues by sample time. */
     fun streamFormat(format: Format, periodUid: Any?, timeline: Timeline): Format {
@@ -82,6 +90,7 @@ internal class ReplayGainPlayback {
             override fun configure(audioSinkConfig: AudioSink.AudioSinkConfig) {
                 val timeline = audioSinkConfig.timeline
                 val format = audioSinkConfig.format
+                if (format.sampleMimeType != MimeTypes.AUDIO_RAW) processor.discardOnNextPcm = true
                 val identity = format.customData as? StreamIdentity
                 val period = identity?.period ?: audioSinkConfig.mediaPeriodId?.periodUid
                 val index = timeline.windowIndexOf(period)
@@ -92,6 +101,12 @@ internal class ReplayGainPlayback {
                     StreamGain(tags, period, timeline.hasAdjacentAlbum(index))
                 } else null
                 super.configure(audioSinkConfig)
+            }
+
+            override fun flush() {
+                // The renderer calls this for a seek. Internal sink flushes also happen at normal gapless joins.
+                processor.discardEqualizer()
+                super.flush()
             }
         }
     }
@@ -107,18 +122,31 @@ internal class ReplayGainPlayback {
 
     private data class StreamGain(val tags: ReplayGainTags, val period: Any?, val adjacentAlbum: Boolean)
 
+    private data class ProcessingOptions(
+        val replayGain: ReplayGainOptions = ReplayGainOptions(),
+        val equalizer: PreparedEqualizer = PreparedEqualizer(),
+    )
+
     private inner class Processor : BaseAudioProcessor() {
         var pending: StreamGain? = null
+        var discardOnNextPcm = false
         private var active: StreamGain? = null
         private var appliedOptions: ReplayGainOptions? = null
         private var appliedAlbum = false
         private var lastTimeline: Timeline? = null
         private var adjacentAlbum = false
         private var multiplier = 1.0
+        private var lastFormat = AudioProcessor.AudioFormat.NOT_SET
+        private var appliedEqualizer: PreparedEqualizer? = null
+        private var effect: EqualizerProgram.Stream? = null
+        private var frame = DoubleArray(0)
 
-        override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat =
-            if (inputAudioFormat.encoding == C.ENCODING_PCM_16BIT && pending?.tags?.hasGain == true) inputAudioFormat
-            else AudioProcessor.AudioFormat.NOT_SET
+        override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
+            // Stay in the PCM pipeline so changing settings never reconfigures the sink or decoder.
+            if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT) return AudioProcessor.AudioFormat.NOT_SET
+            processing.equalizer.prepareRate(inputAudioFormat.sampleRate)
+            return inputAudioFormat
+        }
 
         override fun onFlush(streamMetadata: AudioProcessor.StreamMetadata) {
             // DefaultAudioSink activates the pending configuration after draining the old processors.
@@ -126,12 +154,46 @@ internal class ReplayGainPlayback {
             appliedOptions = null
             lastTimeline = null
             adjacentAlbum = active?.adjacentAlbum == true
+            if (lastFormat != inputAudioFormat || discardOnNextPcm) discardEqualizer()
+            discardOnNextPcm = false
+            lastFormat = inputAudioFormat
+            if (inputAudioFormat.encoding == C.ENCODING_PCM_16BIT) {
+                activeSampleRate = inputAudioFormat.sampleRate
+                if (frame.size != inputAudioFormat.channelCount) frame = DoubleArray(inputAudioFormat.channelCount)
+            }
         }
 
         override fun queueInput(inputBuffer: ByteBuffer) {
             if (!inputBuffer.hasRemaining()) return
-            val stream = checkNotNull(active)
-            val selected = options
+            val selected = processing
+            updateGain(selected.replayGain)
+            if (appliedEqualizer !== selected.equalizer) {
+                val prepared = selected.equalizer
+                effect = if (prepared.options.enabled) prepared.program(inputAudioFormat.sampleRate).stream(frame.size) else null
+                appliedEqualizer = prepared
+            }
+            val output = replaceOutputBuffer(inputBuffer.remaining())
+            val equalizer = effect
+            when {
+                equalizer != null -> {
+                    while (inputBuffer.hasRemaining()) {
+                        for (channel in frame.indices) frame[channel] = inputBuffer.short.toDouble()
+                        equalizer.process(frame, multiplier)
+                        for (sample in frame) output.putShort(sample.pcm16())
+                    }
+                }
+                multiplier == 1.0 -> output.put(inputBuffer)
+                else -> while (inputBuffer.hasRemaining()) output.putShort((inputBuffer.short * multiplier).pcm16())
+            }
+            output.flip()
+        }
+
+        private fun updateGain(selected: ReplayGainOptions) {
+            val stream = active
+            if (stream?.tags?.hasGain != true) {
+                multiplier = 1.0
+                return
+            }
             val timeline = queueTimeline
             if (timeline !== lastTimeline) {
                 val index = timeline?.windowIndexOf(stream.period) ?: C.INDEX_UNSET
@@ -144,16 +206,11 @@ internal class ReplayGainPlayback {
                 appliedOptions = selected
                 appliedAlbum = sameAlbum
             }
-            val output = replaceOutputBuffer(inputBuffer.remaining())
-            if (multiplier == 1.0) {
-                output.put(inputBuffer)
-            } else {
-                while (inputBuffer.hasRemaining()) {
-                    val sample = (inputBuffer.short * multiplier).roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
-                    output.putShort(sample.toShort())
-                }
-            }
-            output.flip()
+        }
+
+        fun discardEqualizer() {
+            appliedEqualizer = null
+            effect = null
         }
 
         override fun onReset() {
@@ -161,6 +218,10 @@ internal class ReplayGainPlayback {
             pending = null
             appliedOptions = null
             lastTimeline = null
+            lastFormat = AudioProcessor.AudioFormat.NOT_SET
+            discardOnNextPcm = false
+            activeSampleRate = 0
+            discardEqualizer()
         }
     }
 

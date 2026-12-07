@@ -11,6 +11,7 @@ import io.github.lorddetson.piplayer.settings.LyricsOffset
 import io.github.lorddetson.piplayer.settings.LyricsTimingSettings
 import io.github.lorddetson.piplayer.settings.PlaybackOptionsStore
 import io.github.lorddetson.piplayer.settings.TagWritingSettings
+import io.github.lorddetson.piplayer.settings.equalizer.equalizerJson
 import io.github.lorddetson.piplayer.ui.player.TimerChoiceStore
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -41,6 +42,7 @@ internal fun generalConfiguration(preferences: Preferences): ConfigurationPatch 
             skipSilence = playback.skipSilence,
             replayGain = ReplayGainPatch(playback.replayGain.mode, playback.replayGain.preampDb, playback.replayGain.preventClipping),
             transportFades = playback.transportFades,
+            equalizer = playback.equalizer,
             lyricsOffsetMs = LyricsOffset.read(preferences[LyricsTimingSettings.GLOBAL]),
         ),
     )
@@ -110,6 +112,13 @@ internal fun mergeGeneralConfiguration(
     setting(options, "playback.replayGain.preventClipping", PlaybackOptionsStore.REPLAY_GAIN_PROTECTION, stored.playback.replayGain.preventClipping, playback.replayGain.preventClipping) { it }
     setting(options, "playback.transportFades", PlaybackOptionsStore.TRANSPORT_FADES, stored.playback.transportFades, playback.transportFades) { it }
     setting(options, "playback.lyricsOffsetMs", LyricsTimingSettings.GLOBAL, stored.playback.lyricsOffsetMs, playback.lyricsOffsetMs) { it.takeUnless { ms -> ms == 0 } }
+    playback.equalizer?.takeIf { it != stored.playback.equalizer }?.let { equalizer ->
+        val snapshot = equalizerJson(equalizer)
+        after[PlaybackOptionsStore.EQUALIZER] = snapshot.toString()
+        changes += ConfigurationChange(
+            options, "playback.equalizer", stored.playback.equalizer?.let(::equalizerJson), snapshot,
+        )
+    }
     return changes
 }
 

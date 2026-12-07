@@ -137,6 +137,7 @@ import io.github.lorddetson.piplayer.R
 import io.github.lorddetson.piplayer.crash.CrashReports
 import io.github.lorddetson.piplayer.ui.crash.CrashPrompt
 import io.github.lorddetson.piplayer.ui.player.EqualizerPanel
+import io.github.lorddetson.piplayer.ui.player.equalizer.EqualizerSheet
 import io.github.lorddetson.piplayer.ui.player.EqualizerButton
 import io.github.lorddetson.piplayer.ui.player.ExtraControls
 import io.github.lorddetson.piplayer.ui.player.MiniPlayer
@@ -410,7 +411,9 @@ fun PiPlayerApp(
         playingLinks = null
         playingLinks = currentSongId?.let { linksOf(context, it) }
     }
-    val extraControls = rememberExtraControls(viewModel, player)
+    var equalizerOpen by rememberSaveable { mutableStateOf(false) }
+    val openEqualizer = { equalizerOpen = true }
+    val extraControls = rememberExtraControls(viewModel, openEqualizer)
     var timerOpen by rememberSaveable { mutableStateOf(false) }
     val openTimer = { timerOpen = true }
     val openQueue = {
@@ -486,11 +489,9 @@ fun PiPlayerApp(
         add(UiCanvasComponent("now:stop_after", R.string.player_stop_after_current, customizableIcon = true, onClick = stopAfter) {
             StopAfterCurrentButton(extraControls, Modifier, stopAfter)
         })
-        extraControls.openEqualizer?.let { equalizer ->
-            add(UiCanvasComponent("now:equalizer", R.string.player_equalizer, customizableIcon = true, onClick = equalizer) {
-                EqualizerButton(equalizer, Modifier)
-            })
-        }
+        add(UiCanvasComponent("now:equalizer", R.string.player_equalizer, customizableIcon = true, onClick = openEqualizer) {
+            EqualizerButton(openEqualizer, Modifier)
+        })
     }
     AppCanvasColumn(canvasCatalog, { gesture ->
         performPlaybackGesture(gesture, player, openQueue, currentFavorite?.onToggle, openTimer)
@@ -652,6 +653,9 @@ fun PiPlayerApp(
         }
     }
     if (timerOpen) SleepTimerSheet(extraControls) { timerOpen = false }
+    if (equalizerOpen) {
+        EqualizerSheet(openAndroidPanel = rememberAndroidEqualizerPanel(player)) { equalizerOpen = false }
+    }
     if (CrashReports.promptEnabled) CrashPrompt(CrashReports.of(LocalContext.current))
     BatchNotificationExplanation(batchNotifications)
 }
@@ -801,16 +805,26 @@ private suspend fun linksOf(context: Context, id: Long): SongLinks? = withContex
     Library.read(context) { LibraryLists(it, hidden).links(id) }
 }
 
-/**
- * Now Playing's second row (docs/playback.md §6.1): the service's timer state, its commands, and the Equalizer while
- * the device has an effect panel, checked again whenever the screen resumes.
- */
-@OptIn(UnstableApi::class)
+/** Now Playing's second row and the commands behind it (docs/playback.md §6.1). */
 @Composable
-private fun rememberExtraControls(viewModel: PlayerViewModel, player: Player?): ExtraControls {
-    val context = LocalContext.current
+private fun rememberExtraControls(viewModel: PlayerViewModel, openEqualizer: () -> Unit): ExtraControls {
     val extras by viewModel.extras.collectAsStateWithLifecycle()
     val timerChoice by viewModel.timerChoice.collectAsStateWithLifecycle()
+    return ExtraControls(
+        extras = extras,
+        setSleepTimer = viewModel::setSleepTimer,
+        cancelSleepTimer = viewModel::cancelSleepTimer,
+        setStopAfterCurrent = viewModel::setStopAfterCurrent,
+        openEqualizer = openEqualizer,
+        timerChoice = timerChoice,
+        saveTimerChoice = viewModel::saveTimerChoice,
+    )
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+private fun rememberAndroidEqualizerPanel(player: Player?): (() -> Unit)? {
+    val context = LocalContext.current
     var hasPanel by remember { mutableStateOf(EqualizerPanel.isAvailable(context)) }
     LifecycleResumeEffect(Unit) {
         hasPanel = EqualizerPanel.isAvailable(context)
@@ -826,13 +840,5 @@ private fun rememberExtraControls(viewModel: PlayerViewModel, player: Player?): 
             hasPanel = false
         }
     }
-    return ExtraControls(
-        extras = extras,
-        setSleepTimer = viewModel::setSleepTimer,
-        cancelSleepTimer = viewModel::cancelSleepTimer,
-        setStopAfterCurrent = viewModel::setStopAfterCurrent,
-        openEqualizer = if (hasPanel) openEqualizer else null,
-        timerChoice = timerChoice,
-        saveTimerChoice = viewModel::saveTimerChoice,
-    )
+    return if (hasPanel) openEqualizer else null
 }

@@ -27,14 +27,15 @@ import io.github.lorddetson.piplayer.playback.ReplayGainItem
 import io.github.lorddetson.piplayer.playback.ReplayGainPlayback
 import io.github.lorddetson.piplayer.playback.ReplayGainSnippetQueue
 import io.github.lorddetson.piplayer.playback.replayGainSnippetQueue
+import io.github.lorddetson.piplayer.settings.PlaybackOptions
 import io.github.lorddetson.piplayer.settings.PlaybackOptionsStore
 import io.github.lorddetson.piplayer.settings.ReplayGainMode
-import io.github.lorddetson.piplayer.settings.ReplayGainOptions
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -190,18 +191,23 @@ internal class ExoSnippetOutput(
         stop()
         val queue = queue()
         preparation = scope.launch {
+            val settings = PlaybackOptionsStore(context)
             val options = try {
-                PlaybackOptionsStore(context).current().replayGain
+                settings.current()
             } catch (_: IOException) {
-                ReplayGainOptions()
+                PlaybackOptions.DEFAULT
             }
-            val track = if (options.mode == ReplayGainMode.OFF) null else withContext(Dispatchers.IO) {
+            val track = if (options.replayGain.mode == ReplayGainMode.OFF) null else withContext(Dispatchers.IO) {
                 snippetTrack(source, queue)
             }
-            startPlayer(source, window, events, ReplayGainPlayback().apply {
-                this.options = options
+            val effects = ReplayGainPlayback().apply {
+                updateOptions(options.replayGain, options.equalizer)
                 snippetUsesAlbum = track?.usesAlbum == true
-            }, track?.indexedGain)
+            }
+            startPlayer(source, window, events, effects, track?.indexedGain)
+            settings.changes.catch { if (it !is IOException) throw it }.collect { persisted ->
+                effects.updateOptions(options.replayGain, PlaybackOptionsStore.read(persisted).equalizer)
+            }
         }
     }
 

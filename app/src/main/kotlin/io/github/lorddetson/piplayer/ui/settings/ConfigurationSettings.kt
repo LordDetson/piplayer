@@ -251,6 +251,7 @@ private fun ConfigurationChangeRow(change: ConfigurationChange, themeNames: Map<
         "playback.replayGain.preventClipping" -> stringResource(R.string.playback_options_gain_protection)
         "playback.transportFades" -> stringResource(R.string.playback_options_transport_fades)
         "playback.lyricsOffsetMs" -> stringResource(R.string.lyrics_timing_title)
+        "playback.equalizer" -> stringResource(R.string.player_equalizer)
         "appearance.builtInTheme" -> stringResource(R.string.settings_theme)
         "appearance.activeTheme" -> stringResource(R.string.configuration_active_theme)
         "appearance.nowPlayingMoodBackground" -> stringResource(R.string.settings_now_playing_mood_background)

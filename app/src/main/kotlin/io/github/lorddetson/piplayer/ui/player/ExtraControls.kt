@@ -4,7 +4,7 @@ import io.github.lorddetson.piplayer.playback.PlaybackExtras
 
 /**
  * Now Playing's second row (docs/playback.md §6.1): the state the service reports and what the buttons do.
- * [openEqualizer] is null when the device has no effect panel.
+ * [openEqualizer] opens PiPlayer's equalizer when provided by the app host.
  */
 data class ExtraControls(
     val extras: PlaybackExtras = PlaybackExtras.NONE,

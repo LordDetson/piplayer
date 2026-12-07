@@ -23,7 +23,7 @@ class ConfigurationFoldersModeTest {
 
         val applied = store.apply(prepared) as ConfigurationWriteResult.Applied
         val exported = store.export().decodeToString()
-        assertThat(exported).contains("\"version\": 6", "\"foldersMode\": \"tree\"", "\"grid\": true")
+        assertThat(exported).contains("\"version\": 7", "\"foldersMode\": \"tree\"", "\"grid\": true")
             .doesNotContain("expandedFolders", "external_primary")
 
         val omitted = store.preview("""{"version":1,"library":{"showRecordings":true}}""".byteInputStream())

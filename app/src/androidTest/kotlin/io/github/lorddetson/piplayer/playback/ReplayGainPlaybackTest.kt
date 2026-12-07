@@ -24,6 +24,7 @@ import io.github.lorddetson.piplayer.playback.snippet.SnippetOutput
 import io.github.lorddetson.piplayer.playback.snippet.SnippetWindow
 import io.github.lorddetson.piplayer.settings.PlaybackOptionsStore
 import io.github.lorddetson.piplayer.settings.SettingsFiles
+import io.github.lorddetson.piplayer.settings.equalizer.EqualizerOptions
 import io.github.lorddetson.piplayer.tagging.Tagger
 import io.github.lorddetson.piplayer.tagging.TaggerResult
 import io.github.lorddetson.piplayer.tagging.outsideTarget
@@ -210,7 +211,7 @@ class ReplayGainPlaybackTest {
     ): JoinCapture {
         val capture = JoinCapture()
         val replayGain = ReplayGainPlayback().apply {
-            options = runBlocking { PlaybackOptionsStore(context).current().replayGain }
+            runBlocking { updateOptions(PlaybackOptionsStore(context).current().replayGain, EqualizerOptions()) }
             shuffleEnabled = shuffled
         }
         val player = onMain {

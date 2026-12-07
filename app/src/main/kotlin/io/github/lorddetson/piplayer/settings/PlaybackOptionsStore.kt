@@ -7,6 +7,10 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import io.github.lorddetson.piplayer.settings.configuration.ConfigurationJsonReader
+import io.github.lorddetson.piplayer.settings.equalizer.EqualizerOptions
+import io.github.lorddetson.piplayer.settings.equalizer.equalizerJson
+import io.github.lorddetson.piplayer.settings.equalizer.readEqualizer
 import kotlinx.coroutines.flow.first
 
 internal data class PlaybackOptions(
@@ -15,6 +19,7 @@ internal data class PlaybackOptions(
     val skipSilence: Boolean = false,
     val replayGain: ReplayGainOptions = ReplayGainOptions(),
     val transportFades: Boolean = false,
+    val equalizer: EqualizerOptions = EqualizerOptions(),
 ) {
     companion object {
         const val MIN_SPEED_PERCENT = 25
@@ -47,6 +52,7 @@ internal class PlaybackOptionsStore(private val file: DataStore<Preferences>) {
         val REPLAY_GAIN_PREAMP = intPreferencesKey("playback_replay_gain_preamp_db")
         val REPLAY_GAIN_PROTECTION = booleanPreferencesKey("playback_replay_gain_prevent_clipping")
         val TRANSPORT_FADES = booleanPreferencesKey("playback_transport_fades")
+        val EQUALIZER = stringPreferencesKey("playback_equalizer")
 
         fun read(prefs: Preferences) = PlaybackOptions(
             speedPercent = (prefs.asMap()[SPEED_PERCENT] as? Int)?.takeIf { it in PlaybackOptions.speedRange }
@@ -59,7 +65,17 @@ internal class PlaybackOptionsStore(private val file: DataStore<Preferences>) {
                 preventClipping = prefs.asMap()[REPLAY_GAIN_PROTECTION] as? Boolean ?: true,
             ),
             transportFades = prefs.asMap()[TRANSPORT_FADES] as? Boolean ?: false,
+            equalizer = readEqualizerOption(prefs),
         )
+
+        private fun readEqualizerOption(prefs: Preferences): EqualizerOptions {
+            val value = prefs.asMap()[EQUALIZER] as? String ?: return EqualizerOptions()
+            return try {
+                readEqualizer(ConfigurationJsonReader(value).read())
+            } catch (_: IllegalArgumentException) {
+                EqualizerOptions()
+            }
+        }
 
         /** Keep the raw preferences of fields whose effective values are unchanged. */
         fun store(prefs: MutablePreferences, options: PlaybackOptions) {
@@ -73,6 +89,7 @@ internal class PlaybackOptionsStore(private val file: DataStore<Preferences>) {
                 prefs[REPLAY_GAIN_PROTECTION] = options.replayGain.preventClipping
             }
             if (previous.transportFades != options.transportFades) prefs[TRANSPORT_FADES] = options.transportFades
+            if (previous.equalizer != options.equalizer) prefs[EQUALIZER] = equalizerJson(options.equalizer).toString()
         }
     }
 }

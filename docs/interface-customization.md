@@ -33,7 +33,7 @@ current value. A theme or list entry changes only the fields that it specifies. 
 single surface, and a gesture profile each replace that complete value. Arrays within those values preserve their
 order. A JSON `null` clears a layout override or an inherited palette color. The importer validates the result with
 the settings already on the device, including the gestures available on each affected panel.
-Some actions, such as opening the equalizer, require a device that provides that capability.
+The stable `now:equalizer` action opens the PiPlayer equalizer on any device. Its optional Android panel uses the audio session.
 
 Configuration version 4 includes playback preferences for local tracks. In the Now Playing menu, Playback options
 sets speed from 25 to 300 percent, pitch from -12 to +12 semitones, and silence skipping. Speed and pitch are
@@ -54,9 +54,23 @@ including when importing versions 1 through 4.
 
 Configuration version 6 adds `playback.lyricsOffsetMs`, the global display delay for synchronized lyrics in
 100 ms increments from -10,000 to +10,000 ms. Positive values delay the text. An omitted field retains the
-current delay, including when importing versions 1 through 5. An explicit zero resets it. Full exports use
-version 6 and include the value even when it is zero. Per-track and per-output-class offsets stay with local
-data. Now Playing adds the three offsets for both highlighting and seeking to a line.
+current delay, including when importing versions 1 through 5. An explicit zero resets it. Full exports include
+the value even when it is zero. Per-track and per-output-class offsets stay with local data. Now Playing adds
+the three offsets for both highlighting and seeking to a line.
+
+Configuration version 7 adds the active `playback.equalizer` snapshot. Full exports use version 7 and include
+all six keys, even when the equalizer is off: `enabled`, `bassDb`, `trebleDb`, `preampDb`, `limiterEnabled`,
+and `curve`. The curve has a stable `type` with its matching field:
+
+| Curve type | Field |
+| --- | --- |
+| `graphicBands` | `gainsDb`, ten values from the lowest to the highest band |
+| `parametric` | `filters`, ordered entries with `type` (`PK`, `LSC` or `HSC`), `frequencyHz`, `gainDb`, `q` and `enabled` |
+| `graphicResponse` | `points`, entries with `frequencyHz` and `gainDb` in strictly increasing frequency order |
+
+An omitted equalizer snapshot preserves the active settings. An included snapshot replaces all equalizer fields
+together, appears as one item in the preview and can be undone. An equalizer edit after the preview or apply
+prevents an outdated apply or undo. Named equalizer presets have their own portable files (playback.md §6.9).
 
 The following file sets the minimum track duration to zero.
 
