@@ -17,8 +17,11 @@ import io.github.lorddetson.piplayer.library.customtabs.isCustomTabId
 import io.github.lorddetson.piplayer.library.customtabs.newCustomTabId
 import io.github.lorddetson.piplayer.library.db.FolderKey
 import io.github.lorddetson.piplayer.settings.SettingsFiles
+import io.github.lorddetson.piplayer.settings.ThemeLayoutOrientation
 import io.github.lorddetson.piplayer.settings.UiCanvasSettings
+import io.github.lorddetson.piplayer.settings.configuration.ConfigurationThemes
 import io.github.lorddetson.piplayer.settings.configuration.configurationInstallation
+import io.github.lorddetson.piplayer.settings.retainTabProjection
 import io.github.lorddetson.piplayer.settings.withoutCustomTabs
 import java.io.IOException
 import java.util.UUID
@@ -52,11 +55,13 @@ internal class CustomTabsSettings(
 
     private val installationToken by lazy(installation)
 
-    val state: Flow<CustomTabsState> = file.data.map { preferences ->
+    val state: Flow<CustomTabsState> = state(ThemeLayoutOrientation.PORTRAIT)
+
+    fun state(orientation: ThemeLayoutOrientation): Flow<CustomTabsState> = file.data.map { preferences ->
         val tabs = storedTabs(preferences)
         val marker = if (tabs.values.any { it.binding != null }) currentInstallation() else null
         CustomTabsState(
-            LibraryTabsSettings.panelOf(preferences),
+            LibraryTabsSettings.panelOf(preferences, orientation),
             tabs.values.map { it.resolve(marker) },
             preferences[SELECTED],
         )
@@ -104,10 +109,17 @@ internal class CustomTabsSettings(
     suspend fun delete(expected: CustomTabRecord): CustomTabWrite =
         updateExisting(expected, currentInstallation()) { preferences, current ->
             val id = current.definition.id
-            pruneThemeReferences(preferences, id)
-            preferences.remove(tabKey(id))
-            writeOrder(preferences, definitionsOf(preferences).keys)
-            if (preferences[SELECTED] == id) preferences.remove(SELECTED)
+            val candidate = preferences.toMutablePreferences()
+            pruneThemeReferences(candidate, id)
+            candidate.remove(tabKey(id))
+            writeOrder(candidate, definitionsOf(candidate).keys)
+            if (candidate[SELECTED] == id) candidate.remove(SELECTED)
+            if (!ConfigurationThemes.affectedThemeIds(preferences, candidate).all {
+                    ConfigurationThemes.isValid(candidate, it, allowDormantLibraryGestures = true)
+                }
+            ) return@updateExisting CustomTabWrite.INVALID
+            preferences.asMap().keys.minus(candidate.asMap().keys).forEach { preferences.remove(it) }
+            preferences += candidate
             CustomTabWrite.STORED
         }
 
@@ -212,13 +224,25 @@ internal class CustomTabsSettings(
                 LibraryTabsSettings.themeForKey(key.name) ?: UiCanvasSettings.themeForKey(key.name)
             }.toSet()
             for (theme in themes) {
-                val before = LibraryTabsSettings.panelOf(preferences, theme)
-                val canvases = UiCanvasSettings.savedLayouts(preferences, theme)
-                val pruned = canvases.withoutCustomTabs(before) { it == id }
-                if (LibraryTabsSettings.panelReferences(preferences, theme, id) || pruned.panel != before.withoutTabs { it == id }) {
-                    LibraryTabsSettings.storePanel(preferences, theme, pruned.panel)
+                val profile = UiCanvasSettings.sharedGestures(preferences, theme)
+                val projections = ThemeLayoutOrientation.entries.associateWith { orientation ->
+                    val panel = LibraryTabsSettings.panelOf(preferences, theme, orientation)
+                    val canvases = UiCanvasSettings.savedLayouts(preferences, theme, orientation)
+                    val projection = canvases.withoutCustomTabs(panel) { it == id }
+                    if (LibraryTabsSettings.panelReferences(preferences, theme, id, orientation) ||
+                        projection.panel != panel.withoutTabs { it == id }
+                    ) {
+                        LibraryTabsSettings.storePanel(preferences, theme, projection.panel, orientation)
+                    }
+                    projection.canvases
                 }
-                if (pruned.canvases != canvases) UiCanvasSettings.store(preferences, theme, pruned.canvases)
+                val retained = profile.retainTabProjection(projections.values.map { it.gestures })
+                for ((orientation, canvases) in projections) {
+                    val pruned = canvases.copy(gestures = retained)
+                    if (pruned != UiCanvasSettings.savedLayouts(preferences, theme, orientation)) {
+                        UiCanvasSettings.store(preferences, theme, pruned, orientation)
+                    }
+                }
             }
         }
     }

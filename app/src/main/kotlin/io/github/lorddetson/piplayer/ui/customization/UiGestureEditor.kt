@@ -59,13 +59,36 @@ import io.github.lorddetson.piplayer.settings.UiSurfaceGestures
 import java.util.UUID
 import kotlin.math.roundToInt
 
+internal class UiGestureEditorDraft(val initialId: String, initial: UiGestureProfile) {
+    val source = mutableStateOf<UiGestureTarget?>(null)
+    val gesture = mutableStateOf(UiGesture.builtIn(UiBuiltInGesture.TAP))
+    val profile = mutableStateOf(initial)
+    val target = mutableStateOf<UiGestureTarget?>(null)
+    val progress = mutableStateOf(0f)
+    val recording = mutableStateOf<Recording?>(null)
+    val keyframes = mutableStateOf<Keyframes?>(null)
+    var previewBinding: UiGestureBinding? = null
+
+    class Recording(val initial: UiGesturePreset?) {
+        val points = mutableStateOf<List<Offset>>(emptyList())
+        val name = mutableStateOf(initial?.name.orEmpty())
+        val id = initial?.id ?: UUID.randomUUID().toString()
+    }
+
+    class Keyframes(val initial: UiGestureTimeline) {
+        val frames = mutableStateOf(initial.keyframes)
+        val time = mutableStateOf(0f)
+        val value = mutableStateOf(initial.at(0f))
+        val changed = mutableStateOf(false)
+    }
+}
+
 @Composable
 internal fun UiGestureEditor(
-    initialId: String,
+    draft: UiGestureEditorDraft,
     surface: UiSurface,
     catalog: Map<String, UiCanvasComponent>,
     environment: UiGestureEnvironment,
-    initial: UiGestureProfile,
     previous: UiGestureProfile,
     runtime: UiGestureRuntime,
     onApply: (UiGestureProfile) -> Unit,
@@ -74,13 +97,13 @@ internal fun UiGestureEditor(
     val targets = environment.components.filter(catalog::containsKey).map(UiGestureTarget::component) +
         environment.groups.map(UiGestureTarget::group)
     if (targets.isEmpty()) return
-    var source by remember { mutableStateOf(targets.firstOrNull { !it.isGroup && initialId in it.members } ?: targets.first()) }
-    var gesture by remember { mutableStateOf(UiGesture.builtIn(UiBuiltInGesture.TAP)) }
-    var profile by remember { mutableStateOf(initial) }
-    var progress by remember { mutableStateOf(0f) }
-    var recording by remember { mutableStateOf(false) }
-    var editingRecording by remember { mutableStateOf<UiGesturePreset?>(null) }
-    var keyframe by remember { mutableStateOf<UiGestureTimeline?>(null) }
+    val source = draft.source.value?.takeIf(targets::contains)
+        ?: targets.firstOrNull { !it.isGroup && draft.initialId in it.members } ?: targets.first()
+    var gesture by draft.gesture
+    var profile by draft.profile
+    var progress by draft.progress
+    val recording by draft.recording
+    val keyframes by draft.keyframes
     val surfaceDraft = profile.surfaces[surface] ?: UiSurfaceGestures(emptyList(), emptySet())
     val slot = UiGestureSlot(source, gesture)
     val assigned = surfaceDraft.bindings.firstOrNull { it.slot == slot }
@@ -94,7 +117,7 @@ internal fun UiGestureEditor(
         UiGestureActionId.entries.filterNot {
             it == UiGestureActionId.STOCK_CLICK || it == UiGestureActionId.CONTEXT_MENU
         }.map { UiGestureAction(it) }).distinct()
-    var target by remember { mutableStateOf(source) }
+    val target = draft.target.value?.takeIf(targets::contains) ?: source
     val selectedRecording = profile.presets.firstOrNull { it.id == gesture.presetId }
     val usedOnAnotherSurface = profile.surfaces.filterKeys { it != surface }.values.any { layout ->
         layout.bindings.any { it.slot.gesture == gesture }
@@ -104,6 +127,7 @@ internal fun UiGestureEditor(
     }
     fun preview(value: Float, binding: UiGestureBinding? = current) {
         progress = value
+        draft.previewBinding = binding
         runtime.previewEditor(binding, value)
     }
     fun switchSlot() = preview(0f, null)
@@ -115,7 +139,10 @@ internal fun UiGestureEditor(
         preview(progress, updated)
     }
 
-    DisposableEffect(runtime) { onDispose { runtime.previewEditor(null, 0f) } }
+    DisposableEffect(runtime, draft) {
+        draft.previewBinding?.let { runtime.previewEditor(it, progress) }
+        onDispose { runtime.previewEditor(null, 0f) }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.ui_gestures)) },
@@ -124,8 +151,8 @@ internal fun UiGestureEditor(
                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 GestureChoice(R.string.gesture_source, targetLabel(source, catalog), "gesture_source", targets,
                     label = { targetLabel(it, catalog) }, optionTag = { "gesture_source_" + it.members.joinToString("+") }) {
-                    if (target == source) target = it
-                    source = it
+                    if (target == source) draft.target.value = it
+                    draft.source.value = it
                     switchSlot()
                 }
                 val gestures = UiBuiltInGesture.entries.map(UiGesture::builtIn) + profile.presets.map { UiGesture.custom(it.id) }
@@ -135,13 +162,12 @@ internal fun UiGestureEditor(
                     switchSlot()
                 }
                 Column {
-                    TextButton(onClick = { editingRecording = null; recording = true }, enabled = profile.presets.size < 24,
+                    TextButton(onClick = { draft.recording.value = UiGestureEditorDraft.Recording(null) }, enabled = profile.presets.size < 24,
                         modifier = Modifier.testTag("gesture_record")) {
                         Text(stringResource(R.string.gesture_record))
                     }
                     if (selectedRecording != null) TextButton(onClick = {
-                        editingRecording = selectedRecording
-                        recording = true
+                        draft.recording.value = UiGestureEditorDraft.Recording(selectedRecording)
                     }, modifier = Modifier.testTag("gesture_edit_recording")) {
                         Text(stringResource(if (usedOnAnotherSurface) R.string.gesture_rename_recording else R.string.gesture_edit_recording))
                     }
@@ -191,7 +217,7 @@ internal fun UiGestureEditor(
                     }
                     GestureChoice(R.string.gesture_animation_target, targetLabel(target, catalog), "gesture_animation_target", targets,
                         label = { targetLabel(it, catalog) }, optionTag = { "gesture_animation_target_" + it.members.joinToString("+") }) {
-                        target = it
+                        draft.target.value = it
                     }
                     val timeline = current.timelines.firstOrNull { it.target == target }
                     val noAnimation = timeline == null || timeline.keyframes.all { it.transform == UiGestureTransform() }
@@ -208,8 +234,9 @@ internal fun UiGestureEditor(
                         } else setTimeline(current, it.timeline(target))
                     }
                     TextButton(onClick = {
-                        keyframe = timeline ?: UiGestureTimeline(target,
+                        val initial = timeline ?: UiGestureTimeline(target,
                             listOf(UiGestureKeyframe(0f, UiGestureTransform()), UiGestureKeyframe(1f, UiGestureTransform())))
+                        draft.keyframes.value = UiGestureEditorDraft.Keyframes(initial)
                     }, modifier = Modifier.testTag("gesture_keyframes")) { Text(stringResource(R.string.gesture_keyframes)) }
                     Text(stringResource(R.string.gesture_preview), style = MaterialTheme.typography.bodySmall)
                     Slider(value = progress, onValueChange = { preview(it) }, modifier = Modifier.testTag("gesture_preview"))
@@ -235,19 +262,21 @@ internal fun UiGestureEditor(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.ui_edit_cancel)) } },
     )
-    if (recording) GestureRecording(editingRecording, allowDrawing = editingRecording == null || !usedOnAnotherSurface,
-        onCancel = { recording = false }) {
-        profile = profile.copy(presets = profile.presets.filterNot { preset -> preset.id == it.id } + it)
-        gesture = UiGesture.custom(it.id)
-        recording = false
-        switchSlot()
+    recording?.let { state ->
+        GestureRecording(state, allowDrawing = state.initial == null || !usedOnAnotherSurface,
+            onCancel = { draft.recording.value = null }) {
+            profile = profile.copy(presets = profile.presets.filterNot { preset -> preset.id == it.id } + it)
+            gesture = UiGesture.custom(it.id)
+            draft.recording.value = null
+            switchSlot()
+        }
     }
-    keyframe?.let { timeline ->
-        GestureKeyframes(timeline, onDismiss = { keyframe = null; preview(0f) }, onPreview = { changed, value ->
-            current?.let { preview(value, it.copy(timelines = it.timelines.filterNot { track -> track.target == timeline.target } + changed)) }
+    keyframes?.let { state ->
+        GestureKeyframes(state, onDismiss = { draft.keyframes.value = null; preview(0f) }, onPreview = { changed, value ->
+            current?.let { preview(value, it.copy(timelines = it.timelines.filterNot { track -> track.target == state.initial.target } + changed)) }
         }, onApply = {
             current?.let { binding -> setTimeline(binding, it) }
-            keyframe = null
+            draft.keyframes.value = null
         })
     }
 }
@@ -281,17 +310,16 @@ private fun <T> GestureChoice(
 
 @Composable
 private fun GestureRecording(
-    initial: UiGesturePreset?,
+    draft: UiGestureEditorDraft.Recording,
     allowDrawing: Boolean,
     onCancel: () -> Unit,
     onRecord: (UiGesturePreset) -> Unit,
 ) {
-    var points by remember { mutableStateOf<List<Offset>>(emptyList()) }
-    var name by remember { mutableStateOf(initial?.name.orEmpty()) }
-    val id = remember { initial?.id ?: UUID.randomUUID().toString() }
-    val recording = remember(name, points) {
-        if (points.isEmpty()) initial?.copy(name = name.trim())?.takeIf(UiGesturePreset::isValid)
-        else UiGesturePreset.record(id, name.trim(), points.map { UiGesturePoint(it.x, it.y) })
+    var points by draft.points
+    var name by draft.name
+    val recording = remember(draft, name, points) {
+        if (points.isEmpty()) draft.initial?.copy(name = name.trim())?.takeIf(UiGesturePreset::isValid)
+        else UiGesturePreset.record(draft.id, name.trim(), points.map { UiGesturePoint(it.x, it.y) })
     }
     AlertDialog(
         onDismissRequest = onCancel,
@@ -375,15 +403,16 @@ private fun GestureTrackPad(
 
 @Composable
 private fun GestureKeyframes(
-    initial: UiGestureTimeline,
+    editor: UiGestureEditorDraft.Keyframes,
     onDismiss: () -> Unit,
     onPreview: (UiGestureTimeline, Float) -> Unit,
     onApply: (UiGestureTimeline) -> Unit,
 ) {
-    var frames by remember { mutableStateOf(initial.keyframes) }
-    var time by remember { mutableStateOf(0f) }
-    var value by remember { mutableStateOf(initial.at(0f)) }
-    var changed by remember { mutableStateOf(false) }
+    val initial = editor.initial
+    var frames by editor.frames
+    var time by editor.time
+    var value by editor.value
+    var changed by editor.changed
     fun draft() = initial.copy(keyframes = (frames.filterNot { it.progress == time } + UiGestureKeyframe(time, value)).sortedBy { it.progress })
     fun adjust(change: UiGestureTransform) {
         value = change

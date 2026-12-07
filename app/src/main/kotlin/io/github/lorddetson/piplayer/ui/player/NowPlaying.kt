@@ -7,12 +7,14 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.systemGestures
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -81,6 +84,7 @@ import io.github.lorddetson.piplayer.playback.lyrics.canReadLocalLyrics
 import io.github.lorddetson.piplayer.settings.NowPlayingElement
 import io.github.lorddetson.piplayer.settings.NowPlayingLayout
 import io.github.lorddetson.piplayer.settings.NowPlayingRow
+import io.github.lorddetson.piplayer.settings.ThemeLayoutOrientation
 import io.github.lorddetson.piplayer.settings.UiBuiltInGesture
 import io.github.lorddetson.piplayer.settings.UiGestureAction
 import io.github.lorddetson.piplayer.settings.UiGestureActionId
@@ -94,6 +98,7 @@ import io.github.lorddetson.piplayer.ui.customization.UiCanvasComponent
 import io.github.lorddetson.piplayer.ui.customization.UiControlColor
 import io.github.lorddetson.piplayer.ui.customization.UiControlTextAlign
 import io.github.lorddetson.piplayer.ui.customization.UiGestureMotion
+import io.github.lorddetson.piplayer.ui.customization.currentThemeLayoutOrientation
 import io.github.lorddetson.piplayer.ui.customization.fillAlignedTextWidth
 import io.github.lorddetson.piplayer.ui.customization.UiControlIcon
 import io.github.lorddetson.piplayer.ui.customization.isStockUiSlotMasked
@@ -160,6 +165,7 @@ fun NowPlaying(
     var controlsRevealed by rememberSaveable(layout) { mutableStateOf(false) }
     val minimal = layout == NowPlayingLayout.MINIMAL
     val expanded = layout == NowPlayingLayout.EXPANDED
+    val landscape = currentThemeLayoutOrientation() == ThemeLayoutOrientation.LANDSCAPE
     val identify = LocalIdentify.current
     val canIdentify = identify != null && !item.mediaItem?.mediaId.isNullOrBlank()
     var timerOpen by rememberSaveable { mutableStateOf(false) }
@@ -261,9 +267,14 @@ fun NowPlaying(
             else -> error("Expected a track content component")
         }
     }
-    val artwork: @Composable (Modifier) -> Unit = { press ->
-        val size = if (expanded) Modifier.size(104.dp) else {
-            Modifier.widthIn(max = if (minimal) 320.dp else 480.dp).fillMaxWidth().aspectRatio(1f)
+    val maxArtworkWidth = when {
+        expanded -> compactArtworkSize
+        minimal -> 320.dp
+        else -> 480.dp
+    }
+    val artwork: @Composable (Modifier, Dp?) -> Unit = { press, fixedSize ->
+        val size = if (fixedSize != null || expanded) Modifier.size(fixedSize ?: maxArtworkWidth) else {
+            Modifier.widthIn(max = maxArtworkWidth).fillMaxWidth().aspectRatio(1f)
         }
         NowPlayingCover(
             shownCover, coverName, size.then(press), if (expanded) 36.dp else 96.dp,
@@ -285,7 +296,7 @@ fun NowPlaying(
     val initialRows = (listOf(top) + contentRows + listOf(transport, extras)).filter { it.isNotEmpty() }
     val standardComponents = available.map { element ->
         val width = when (element) {
-            NowPlayingElement.COVER -> if (expanded) 104.dp else 220.dp
+            NowPlayingElement.COVER -> if (expanded) compactArtworkSize else 220.dp
             NowPlayingElement.PLAY_PAUSE -> 72.dp
             NowPlayingElement.PREVIOUS, NowPlayingElement.NEXT -> 56.dp
             NowPlayingElement.TIMER -> 96.dp
@@ -352,12 +363,22 @@ fun NowPlaying(
     ) {
         Box(modifier.fillMaxSize().then(moodBackdrop)) {
             BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(contentInsets)) {
+                // A reordered cover stays in the user-selected position in the scrolling stack.
+                val sideArtworkSize = if (landscape && content.firstOrNull() == NowPlayingElement.COVER) {
+                    minOf(
+                        (maxWidth - landscapeColumnGap) * 0.42f,
+                        maxWidth - landscapeColumnGap - minimumLandscapeControlsWidth,
+                        maxHeight - nowPlayingVerticalPadding * 2,
+                        maxArtworkWidth,
+                    ).takeIf { it >= compactArtworkSize }
+                } else null
+                val canvasChromeHeight = if (landscape) 48.dp else 144.dp
                 EditableUiPanel(
                     surface = UiSurface.NOW_PLAYING,
                     themeId = editor.themeId,
                     components = standardComponents + trackComponents + audioComponents + badgeComponent,
                     initialRows = initialRows.map { row -> row.flatMap { it.stockCanvasIds() } },
-                    height = (maxHeight - 144.dp).coerceAtLeast(96.dp),
+                    height = (maxHeight - canvasChromeHeight).coerceAtLeast(96.dp),
                     onSaveFailed = onPanelSaveFailed,
                     legacyStockIds = setOf(NowPlayingElement.TRACK_INFO.canvasId, NowPlayingElement.FORMAT.canvasId),
                     legacyVisibilityGroups = listOf(NowPlayingElement.TRACK_INFO, NowPlayingElement.FORMAT)
@@ -369,7 +390,7 @@ fun NowPlaying(
                 ) {
                     StockNowPlaying(
                         editor, pane, layout, controlsRevealed, { controlsRevealed = !controlsRevealed }, collapse,
-                        top, content, transport, extras, compactPair, artwork, body, action, stockClick,
+                        top, content, transport, extras, compactPair, sideArtworkSize, artwork, body, action, stockClick,
                     )
                 }
             }
@@ -417,6 +438,10 @@ internal val NowPlayingElement.canvasId: String get() = "now:$id"
 
 private val fullWidthElements = setOf(NowPlayingElement.TRACK_INFO, NowPlayingElement.FORMAT, NowPlayingElement.SEEK)
 private const val PLAYING_BADGE_ID = "now:audio_badge"
+private val compactArtworkSize = 104.dp
+private val landscapeColumnGap = 16.dp
+private val minimumLandscapeControlsWidth = 288.dp
+private val nowPlayingVerticalPadding = 8.dp
 
 private fun NowPlayingElement.stockCanvasIds(): List<String> = when (this) {
     NowPlayingElement.TRACK_INFO -> TrackField.entries.map { it.nowPlayingId }
@@ -437,7 +462,8 @@ private fun StockNowPlaying(
     transport: List<NowPlayingElement>,
     extras: List<NowPlayingElement>,
     compactPair: Boolean,
-    artwork: @Composable (Modifier) -> Unit,
+    sideArtworkSize: Dp?,
+    artwork: @Composable (Modifier, Dp?) -> Unit,
     body: @Composable (NowPlayingElement, Modifier, TextAlign, Boolean) -> Unit,
     action: @Composable (NowPlayingElement, Modifier) -> Unit,
     stockClick: (NowPlayingElement) -> (() -> Unit)?,
@@ -447,15 +473,11 @@ private fun StockNowPlaying(
     val button: @Composable (NowPlayingElement) -> Unit = { element ->
         PlayerElement(editor, element, onClick = stockClick(element)) { press -> action(element, press) }
     }
-    Column(
-        Modifier
-            .fillMaxSize()
-            .testTag(PlayerTags.NOW_PLAYING)
-            .semantics { paneTitle = pane }
-            .verticalScroll(rememberScrollState())
-            .padding(vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
+    val sideArtwork: (@Composable () -> Unit)? = if (sideArtworkSize == null) null else {
+        { PlayerElement(editor, NowPlayingElement.COVER) { press -> artwork(press, sideArtworkSize) } }
+    }
+    val compactArtworkAndTitle = compactPair && sideArtwork == null
+    StockNowPlayingPane(pane, sideArtwork) {
         Row(Modifier.fillMaxWidth()) {
             collapse()
             if (minimal) {
@@ -478,26 +500,30 @@ private fun StockNowPlaying(
                 top.forEach { button(it) }
             }
         }
-        if (compactPair) {
+        if (compactArtworkAndTitle) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                PlayerElement(editor, NowPlayingElement.COVER, content = artwork)
+                PlayerElement(editor, NowPlayingElement.COVER) { press -> artwork(press, null) }
                 PlayerElement(editor, NowPlayingElement.TRACK_INFO, Modifier.weight(1f)) { press ->
                     body(NowPlayingElement.TRACK_INFO, press, TextAlign.Start, true)
                 }
             }
         }
-        val remaining = if (compactPair) content.drop(2) else content
+        val remaining = when {
+            sideArtwork != null -> content.drop(1)
+            compactArtworkAndTitle -> content.drop(2)
+            else -> content
+        }
         remaining.forEachIndexed { index, element ->
             if (!expanded && remaining.getOrNull(index - 1) == NowPlayingElement.COVER) Spacer(Modifier.height(24.dp))
-            if (element == NowPlayingElement.SEEK && (compactPair || index > 0)) {
+            if (element == NowPlayingElement.SEEK && (compactArtworkAndTitle || index > 0)) {
                 Spacer(Modifier.height(if (expanded) 8.dp else 16.dp))
             }
             PlayerElement(editor, element) { press ->
-                if (element == NowPlayingElement.COVER) artwork(press) else body(element, press, TextAlign.Center, true)
+                if (element == NowPlayingElement.COVER) artwork(press, null) else body(element, press, TextAlign.Center, true)
             }
         }
         if (transport.isNotEmpty()) {
@@ -519,6 +545,32 @@ private fun StockNowPlaying(
                 extras.forEach { button(it) }
             }
         }
+    }
+}
+
+@Composable
+private fun StockNowPlayingPane(
+    pane: String,
+    sideArtwork: (@Composable () -> Unit)?,
+    controls: @Composable ColumnScope.() -> Unit,
+) {
+    val paneSemantics = Modifier.testTag(PlayerTags.NOW_PLAYING).semantics { paneTitle = pane }
+    Row(
+        Modifier.fillMaxSize().then(if (sideArtwork == null) Modifier else paneSemantics),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (sideArtwork != null) {
+            sideArtwork()
+            Spacer(Modifier.width(landscapeColumnGap))
+        }
+        Column(
+            Modifier.weight(1f).fillMaxHeight()
+                .then(if (sideArtwork == null) paneSemantics else Modifier)
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = nowPlayingVerticalPadding),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            content = controls,
+        )
     }
 }
 

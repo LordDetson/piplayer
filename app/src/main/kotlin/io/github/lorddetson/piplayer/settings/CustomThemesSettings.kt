@@ -94,8 +94,11 @@ internal class CustomThemesSettings(private val file: DataStore<Preferences>) {
 
         fun selectedTheme(preferences: Preferences): CustomTheme? {
             val id = preferences[SELECTED] ?: return null
-            return themeOf(id, storedThemes(preferences)[id])
+            return themeForId(preferences, id)
         }
+
+        fun themeForId(preferences: Preferences, id: String): CustomTheme? =
+            themeOf(id, storedThemes(preferences)[id])
 
         fun isValid(theme: CustomTheme): Boolean = isValidId(theme.id) && theme.name.isNotBlank() &&
             theme.palette.hasValidColors && isValidFont(theme.font)

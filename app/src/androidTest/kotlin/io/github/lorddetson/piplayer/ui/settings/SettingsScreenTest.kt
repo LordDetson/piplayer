@@ -1,6 +1,8 @@
 package io.github.lorddetson.piplayer.ui.settings
 
 import android.app.LocaleManager
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.os.Build
 import android.os.LocaleList
 import androidx.compose.ui.graphics.Color
@@ -10,6 +12,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.captureToImage
@@ -148,6 +151,33 @@ class SettingsScreenTest {
         compose.waitUntilExactlyOneExists(hasContentDescription(text(R.string.settings_open)), timeoutMillis = 10_000)
         compose.onNode(hasContentDescription(text(R.string.settings_open))).performClick()
         compose.waitUntilExactlyOneExists(hasText(text(R.string.settings_appearance)), timeoutMillis = 5_000)
+    }
+
+    @Test
+    fun theShortestLandscapeCanScrollToTheLastMinimumLengthOption() {
+        val scenario = compose.activityRule.scenario
+        var originalOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        scenario.onActivity { originalOrientation = it.requestedOrientation }
+        val settings = LibrarySettings(context)
+        val originalLength = runBlocking { settings.hiddenFiles.first().minLengthSeconds }
+        try {
+            runBlocking { settings.setMinLengthSeconds(10) }
+            openSettings()
+            scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+            compose.waitUntil(10_000) {
+                var orientation = Configuration.ORIENTATION_UNDEFINED
+                scenario.onActivity { orientation = it.resources.configuration.orientation }
+                orientation == Configuration.ORIENTATION_LANDSCAPE
+            }
+            compose.onNodeWithText(text(R.string.settings_min_length)).performScrollTo().performClick()
+            val lastOption = context.getString(R.string.settings_min_length_value, 60)
+            compose.onNode(hasText(lastOption) and SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick))
+                .performScrollTo().assertIsDisplayed().performClick()
+            compose.waitUntil(5_000) { runBlocking { settings.hiddenFiles.first().minLengthSeconds == 60 } }
+        } finally {
+            scenario.onActivity { it.requestedOrientation = originalOrientation }
+            runBlocking { settings.setMinLengthSeconds(originalLength) }
+        }
     }
 
     @Test

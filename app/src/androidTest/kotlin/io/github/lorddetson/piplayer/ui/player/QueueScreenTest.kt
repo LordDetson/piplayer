@@ -11,6 +11,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performCustomAccessibilityActionWithLabel
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.longClick
@@ -23,6 +24,7 @@ import androidx.media3.session.MediaController
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.lorddetson.piplayer.MainActivity
 import io.github.lorddetson.piplayer.R
+import io.github.lorddetson.piplayer.library.songs.SongList
 import io.github.lorddetson.piplayer.playback.PlaybackTesting
 import io.github.lorddetson.piplayer.playback.PlaybackTesting.connectController
 import io.github.lorddetson.piplayer.playback.PlaybackTesting.onMain
@@ -142,6 +144,29 @@ class QueueScreenTest {
         tapOn(hasText("Charlie") and inQueue)
 
         controller.waitUntil("Charlie plays") { currentMediaItem?.mediaId == "3" }
+    }
+
+    @Test
+    fun queueOpensAtThePlayingEntryAndRestoresTheBrowsedPositionAfterRecreation() {
+        val fixture = songs.songs.first()
+        songs.songs = (1L..40L).map { fixture.copy(id = it, title = "Track ${it.toString().padStart(2, '0')}") }
+        SongList.forget()
+        controller.tap(QueueRequest(startSongId = 24, startRow = 23), "Track 24")
+        controller.waitUntil("Track 24 plays") { isPlaying && mediaItemCount == 40 && currentMediaItem?.mediaId == "24" }
+        onMain { controller.pause() }
+
+        tapOn(hasTestTag(PlayerTags.MINI_PLAYER))
+        tapOn(hasContentDescription(text(R.string.queue_open)))
+        waitFor(hasText("Track 24") and inQueue)
+        assertThat(shownTitles().first()).isEqualTo("Track 24")
+
+        compose.onNodeWithTag(QueueTags.LIST).performScrollToIndex(4)
+        assertThat(shownTitles().first()).isEqualTo("Track 05")
+        compose.activityRule.scenario.recreate()
+        waitFor(hasTestTag(QueueTags.LIST))
+
+        assertThat(shownTitles().first()).isEqualTo("Track 05")
+        assertThat(onMain { controller.currentMediaItem?.mediaId }).isEqualTo("24")
     }
 
     @Test

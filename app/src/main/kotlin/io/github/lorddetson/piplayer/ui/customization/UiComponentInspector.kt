@@ -26,7 +26,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,37 +48,60 @@ import io.github.lorddetson.piplayer.settings.UiControlStyle
 import io.github.lorddetson.piplayer.settings.UiLabelDisplay
 import io.github.lorddetson.piplayer.settings.UiTabDirection
 import io.github.lorddetson.piplayer.settings.UiTextAlignment
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+
+internal class UiComponentInspectorDraft(item: UiCanvasItem) {
+    val itemId = item.id
+    val start = mutableStateOf(item.padding.start.toString())
+    val top = mutableStateOf(item.padding.top.toString())
+    val end = mutableStateOf(item.padding.end.toString())
+    val bottom = mutableStateOf(item.padding.bottom.toString())
+    val foreground = mutableStateOf(item.style.foreground.hex())
+    val background = mutableStateOf(item.style.background.hex())
+    val icon = mutableStateOf(item.style.icon)
+    val motion = mutableStateOf(item.style.motion)
+    val textAlignment = mutableStateOf(item.style.textAlignment)
+    val labelDisplay = mutableStateOf(item.style.labelDisplay)
+    val tabDirection = mutableStateOf(item.style.tabDirection)
+    val importing = mutableStateOf(false)
+    val importFailed = mutableStateOf(false)
+}
 
 @Composable
 internal fun UiComponentInspector(
-    item: UiCanvasItem,
+    draft: UiComponentInspectorDraft,
     component: UiCanvasComponent,
+    retainedScope: CoroutineScope? = null,
     onDismiss: () -> Unit,
     onUpdate: (UiCanvasPadding, UiControlStyle) -> Unit,
 ) {
-    var start by remember { mutableStateOf(item.padding.start.toString()) }
-    var top by remember { mutableStateOf(item.padding.top.toString()) }
-    var end by remember { mutableStateOf(item.padding.end.toString()) }
-    var bottom by remember { mutableStateOf(item.padding.bottom.toString()) }
-    var foreground by remember { mutableStateOf(item.style.foreground.hex()) }
-    var background by remember { mutableStateOf(item.style.background.hex()) }
-    var icon by remember { mutableStateOf(item.style.icon) }
-    var motion by remember { mutableStateOf(item.style.motion) }
-    var textAlignment by remember { mutableStateOf(item.style.textAlignment) }
-    var labelDisplay by remember { mutableStateOf(item.style.labelDisplay) }
-    var tabDirection by remember { mutableStateOf(item.style.tabDirection) }
-    var importing by remember { mutableStateOf(false) }
-    var importFailed by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val context = LocalContext.current
+    var start by draft.start
+    var top by draft.top
+    var end by draft.end
+    var bottom by draft.bottom
+    var foreground by draft.foreground
+    var background by draft.background
+    var icon by draft.icon
+    var motion by draft.motion
+    var textAlignment by draft.textAlignment
+    var labelDisplay by draft.labelDisplay
+    var tabDirection by draft.tabDirection
+    var importing by draft.importing
+    var importFailed by draft.importFailed
+    val localScope = rememberCoroutineScope()
+    val importScope = retainedScope ?: localScope
+    val context = LocalContext.current.applicationContext
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch {
+        if (uri != null) importScope.launch {
             importing = true
             importFailed = false
-            val imported = readUiIcon(context, uri)
-            if (imported == null) importFailed = true else icon = imported
-            importing = false
+            try {
+                val imported = readUiIcon(context, uri)
+                if (imported == null) importFailed = true else icon = imported
+            } finally {
+                importing = false
+            }
         }
     }
     val values = listOf(start, top, end, bottom).map(String::toIntOrNull)

@@ -146,7 +146,7 @@ class ConfigurationThemesTest {
     }
 
     @Test
-    fun `workspace toolbar masking includes the gesture on its title`() {
+    fun `workspace toolbar masking keeps a title gesture reachable in the other orientation`() {
         val title = UiGestureTarget.component("library:title")
         val binding = UiGestureBinding(UiGestureSlot(title, UiGesture.builtIn(UiBuiltInGesture.DOUBLE_TAP)),
             UiGestureAction(UiGestureActionId.STOCK_CLICK, targetId = "tab:songs"))
@@ -158,7 +158,12 @@ class ConfigurationThemesTest {
 
         assertThat(apply(ThemeLayoutPatch(gestures = Explicit(profile)))).isTrue()
         val workspace = UiCanvasLayout(emptyList(), hiddenStock = setOf("workspace:toolbar"))
-        assertThat(apply(ThemeLayoutPatch(canvases = mapOf(UiSurface.LIBRARY_WORKSPACE to Explicit(workspace))))).isFalse()
+        val hiddenToolbar = ThemeLayoutPatch(canvases = mapOf(UiSurface.LIBRARY_WORKSPACE to Explicit(workspace)))
+        assertThat(apply(hiddenToolbar)).isTrue()
+        val before = preferences.toPreferences()
+        assertThat(apply(ThemeLayoutPatch(landscape = Explicit(hiddenToolbar)))).isFalse()
+        assertThat(preferences).isEqualTo(before)
+        assertThat(UiCanvasSettings.sharedGestures(preferences, ThemeMode.SYSTEM.stored)).isEqualTo(profile)
     }
 
     private companion object {

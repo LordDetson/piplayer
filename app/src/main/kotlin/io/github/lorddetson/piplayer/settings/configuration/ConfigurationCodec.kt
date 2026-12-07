@@ -55,6 +55,7 @@ internal object ConfigurationCodec {
     private const val AUDIO_EFFECTS_VERSION = 5
     private const val LYRICS_TIMING_VERSION = 6
     private const val EQUALIZER_VERSION = 7
+    private const val ORIENTATION_LAYOUT_VERSION = 8
     private const val BUILT_IN = "built_in"
 
     private val languages = mapOf(AppLanguage.SYSTEM to "system", AppLanguage.ENGLISH to "en", AppLanguage.RUSSIAN to "ru")
@@ -85,14 +86,15 @@ internal object ConfigurationCodec {
         prettyPrintIndent = "  "
     }
 
-    fun encode(patch: ConfigurationPatch): ByteArray {
+    fun encode(patch: ConfigurationPatch, currentVersion: Boolean = false): ByteArray {
         val document = orderedObject {
             val hasCustomTabs = patch.library.customTabs.isNotEmpty() || patch.library.customTabOrder != null ||
                 patch.appearance.referencedCustomTabIds().isNotEmpty()
-            val hasThemeOptions = (patch.appearance.builtInOverrides.values.asSequence() +
-                patch.appearance.savedThemes.values.asSequence().map(SavedThemePatch::layout))
-                .any { it.shapes != null || it.libraryRows != null }
+            val layouts = patch.appearance.builtInOverrides.values.asSequence() +
+                patch.appearance.savedThemes.values.asSequence().map(SavedThemePatch::layout)
+            val hasThemeOptions = layouts.any { it.shapes != null || it.libraryRows != null }
             add("version", when {
+                currentVersion || layouts.any { it.landscape != null } -> ORIENTATION_LAYOUT_VERSION
                 patch.playback.equalizer != null -> EQUALIZER_VERSION
                 patch.playback.lyricsOffsetMs != null -> LYRICS_TIMING_VERSION
                 patch.playback.hasAudioEffects -> AUDIO_EFFECTS_VERSION
@@ -135,7 +137,7 @@ internal object ConfigurationCodec {
             val text = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes, 0, length)).toString()
             val document = ConfigurationJsonReader(text).read()
             val version = document["version"]?.documentInt() ?: return ConfigurationRead.Invalid
-            if (version !in BASE_VERSION..EQUALIZER_VERSION) return ConfigurationRead.UnsupportedVersion
+            if (version !in BASE_VERSION..ORIENTATION_LAYOUT_VERSION) return ConfigurationRead.UnsupportedVersion
             ConfigurationRead.Loaded(readPatch(document, version))
         } catch (_: CharacterCodingException) {
             ConfigurationRead.Invalid
@@ -323,13 +325,24 @@ internal object ConfigurationCodec {
         addExplicit("gestures", patch.gestures) { writeUnit(UiGestureProfile.serializer(), it) }
         addExplicit("shapes", patch.shapes, ThemeOptionsJson::writeShapes)
         addExplicit("libraryRows", patch.libraryRows, ThemeOptionsJson::writeLibraryRows)
+        addExplicit("landscape", patch.landscape) {
+            require(it.landscape == null && it.gestures == null)
+            layoutJson(it)
+        }
     }
 
-    private fun readLayout(value: JsonElement, definedTabs: Set<String>?, version: Int): ThemeLayoutPatch {
+    private fun readLayout(
+        value: JsonElement,
+        definedTabs: Set<String>?,
+        version: Int,
+        landscape: Boolean = false,
+    ): ThemeLayoutPatch {
         val fields = value.documentObject(
-            "presentation", "library", "player", "miniPlayer", "navigation", "canvases", "gestures", "shapes", "libraryRows",
+            "presentation", "library", "player", "miniPlayer", "navigation", "canvases", "gestures", "shapes", "libraryRows", "landscape",
         )
         require(version >= PORTABLE_OPTIONS_VERSION || "shapes" !in fields && "libraryRows" !in fields)
+        require(version >= ORIENTATION_LAYOUT_VERSION || "landscape" !in fields)
+        require(!landscape || "landscape" !in fields && "gestures" !in fields)
         return ThemeLayoutPatch(
             presentation = fields["presentation"].explicit { presentations.knownId(it.documentString()) },
             library = fields["library"].explicit {
@@ -347,6 +360,7 @@ internal object ConfigurationCodec {
             gestures = fields["gestures"].explicit { it.readUnit(UiGestureProfile.serializer()).also { gestures -> require(gestures.isValid) } },
             shapes = fields["shapes"].explicit(ThemeOptionsJson::readShapes),
             libraryRows = fields["libraryRows"].explicit(ThemeOptionsJson::readLibraryRows),
+            landscape = fields["landscape"].explicit { readLayout(it, definedTabs, version, landscape = true) },
         )
     }
 

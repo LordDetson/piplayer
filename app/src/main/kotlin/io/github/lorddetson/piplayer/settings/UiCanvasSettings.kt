@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.stringPreferencesKey
+import io.github.lorddetson.piplayer.settings.configuration.ConfigurationThemes
 import io.github.lorddetson.piplayer.settings.librarytabs.CustomTabsSettings
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -290,17 +291,41 @@ internal data class UiThemeCanvases(
 internal fun Sequence<UiCanvasLayout>.iconAssets(): Sequence<UiIconAsset> =
     flatMap { panel -> panel.items.asSequence().mapNotNull { it.style.icon } }
 
-internal data class UiCanvasState(val themeId: String, val layouts: UiThemeCanvases)
+internal data class UiCanvasState(
+    val themeId: String,
+    val layouts: UiThemeCanvases,
+    private val adaptiveStockSurfaces: Set<UiSurface> = emptySet(),
+) {
+    fun adaptiveStockFallback(surface: UiSurface): Boolean = surface in adaptiveStockSurfaces
+}
 
 internal class UiCanvasSettings(private val file: DataStore<Preferences>) {
     constructor(context: Context) : this(SettingsFiles.settings(context))
 
-    val state = file.data.map { preferences ->
-        UiCanvasState(AppearanceSettings.panelThemeId(preferences), layoutsOf(preferences))
+    data class ExpectedLayout(val value: UiCanvasLayout?)
+
+    val state = state(ThemeLayoutOrientation.PORTRAIT)
+
+    fun state(orientation: ThemeLayoutOrientation) = file.data.map { preferences ->
+        val themeId = AppearanceSettings.panelThemeId(preferences)
+        val layouts = savedLayouts(preferences, themeId, orientation)
+        UiCanvasState(
+            themeId,
+            layouts,
+            ConfigurationThemes.adaptiveStockSurfaces(preferences, themeId, orientation, layouts),
+        )
     }.distinctUntilChanged()
 
-    suspend fun save(themeId: String, surface: UiSurface, layout: UiCanvasLayout?): Boolean =
-        update(themeId, surface) { layout }
+    suspend fun save(
+        themeId: String,
+        surface: UiSurface,
+        layout: UiCanvasLayout?,
+        orientation: ThemeLayoutOrientation = ThemeLayoutOrientation.PORTRAIT,
+        expectedLayout: ExpectedLayout? = null,
+    ): Boolean = apply(themeId, orientation) { before ->
+        if (expectedLayout != null && before.panels[surface] != expectedLayout.value) return@apply null
+        before.withPanel(surface, layout)
+    }
 
     suspend fun saveGestures(
         themeId: String,
@@ -309,8 +334,11 @@ internal class UiCanvasSettings(private val file: DataStore<Preferences>) {
         profile: UiGestureProfile,
         environment: UiGestureEnvironment,
         expected: UiGestureProfile? = null,
-    ): Boolean = apply(themeId) { before ->
+        orientation: ThemeLayoutOrientation = ThemeLayoutOrientation.PORTRAIT,
+        expectedLayout: ExpectedLayout? = null,
+    ): Boolean = apply(themeId, orientation, measuredSurface = surface to environment) { before ->
         if (expected != null && before.gestures != expected) return@apply null
+        if (expectedLayout != null && before.panels[surface] != expectedLayout.value) return@apply null
         val oldPresets = before.gestures.presets.associateBy(UiGesturePreset::id)
         val newPresets = profile.presets.associateBy(UiGesturePreset::id)
         val referencesElsewhere = before.gestures.surfaces.filterKeys { it != surface }.values
@@ -318,12 +346,16 @@ internal class UiCanvasSettings(private val file: DataStore<Preferences>) {
         if (referencesElsewhere.any { oldPresets[it]?.points != newPresets[it]?.points }) return@apply null
         val draft = before.gestures.copy(presets = profile.presets)
             .editSurface(surface, profile.surfaces[surface] ?: UiSurfaceGestures())
-        if (draft.validate(surface, environment, before.gestures) != null) return@apply null
-        before.withPanel(surface, layout).copy(gestures = draft.prune(surface, environment, before.gestures))
+        before.withPanel(surface, layout).copy(gestures = draft)
     }
 
-    suspend fun setLabelDisplay(themeId: String, surface: UiSurface, id: String, display: UiLabelDisplay): Boolean =
-        update(themeId, surface) { old ->
+    suspend fun setLabelDisplay(
+        themeId: String,
+        surface: UiSurface,
+        id: String,
+        display: UiLabelDisplay,
+        orientation: ThemeLayoutOrientation = ThemeLayoutOrientation.PORTRAIT,
+    ): Boolean = update(themeId, surface, orientation) { old ->
             val layout = old ?: UiCanvasLayout(emptyList(), hiddenStock = emptySet())
             val itemStyle = layout.items.firstOrNull { it.id == id }?.style
             val labels = layout.withLabelDisplay(id, display)
@@ -334,19 +366,30 @@ internal class UiCanvasSettings(private val file: DataStore<Preferences>) {
     private suspend fun update(
         themeId: String,
         surface: UiSurface,
+        orientation: ThemeLayoutOrientation,
         change: (UiCanvasLayout?) -> UiCanvasLayout?,
-    ): Boolean = apply(themeId) { before -> before.withPanel(surface, change(before.panels[surface])) }
+    ): Boolean = apply(themeId, orientation) { before -> before.withPanel(surface, change(before.panels[surface])) }
 
-    private suspend fun apply(themeId: String, change: (UiThemeCanvases) -> UiThemeCanvases?): Boolean {
+    private suspend fun apply(
+        themeId: String,
+        orientation: ThemeLayoutOrientation,
+        measuredSurface: Pair<UiSurface, UiGestureEnvironment>? = null,
+        change: (UiThemeCanvases) -> UiThemeCanvases?,
+    ): Boolean {
         var applied = false
         val saved = SettingsFiles.edit(file) { preferences ->
             if (AppearanceSettings.panelThemeId(preferences) == themeId) {
-                val updated = change(layoutsOf(preferences))
+                val updated = change(layoutsOf(preferences, orientation))
                 if (updated?.isValid == true &&
                     CustomTabsSettings.definitionsOf(preferences).keys.containsAll(updated.referencedCustomTabIds())
                 ) {
-                    store(preferences, themeId, updated)
-                    applied = true
+                    val candidate = preferences.toMutablePreferences()
+                    store(candidate, themeId, updated, orientation)
+                    if (ConfigurationThemes.reconcileLiveLayout(preferences, candidate, themeId, measuredSurface, orientation)) {
+                        preferences.asMap().keys.minus(candidate.asMap().keys).forEach { preferences.remove(it) }
+                        preferences += candidate
+                        applied = true
+                    }
                 }
             }
         }
@@ -359,29 +402,70 @@ internal class UiCanvasSettings(private val file: DataStore<Preferences>) {
     companion object {
         private const val CANVAS_PREFIX = "ui_canvas_"
 
-        fun layoutsOf(preferences: Preferences): UiThemeCanvases =
-            savedLayouts(preferences, AppearanceSettings.panelThemeId(preferences))
+        fun layoutsOf(preferences: Preferences, orientation: ThemeLayoutOrientation = ThemeLayoutOrientation.PORTRAIT): UiThemeCanvases =
+            savedLayouts(preferences, AppearanceSettings.panelThemeId(preferences), orientation)
 
-        fun savedLayouts(preferences: Preferences, themeId: String): UiThemeCanvases =
-            validatedLayouts(preferences, themeId) ?: UiThemeCanvases()
+        fun savedLayouts(preferences: Preferences, themeId: String, orientation: ThemeLayoutOrientation = ThemeLayoutOrientation.PORTRAIT): UiThemeCanvases =
+            validatedLayouts(preferences, themeId, orientation)
+                ?: UiThemeCanvases(gestures = sharedGestures(preferences, themeId))
 
         /** Null identifies an invalid stored unit, distinct from a theme without overrides. */
-        fun validatedLayouts(preferences: Preferences, themeId: String): UiThemeCanvases? {
-            val stored = preferences[key(themeId)] ?: return UiThemeCanvases()
+        fun validatedLayouts(
+            preferences: Preferences,
+            themeId: String,
+            orientation: ThemeLayoutOrientation = ThemeLayoutOrientation.PORTRAIT,
+        ): UiThemeCanvases? {
+            val stored = readLayouts(preferences, themeId, orientation) ?: return null
+            if (orientation == ThemeLayoutOrientation.PORTRAIT) return stored.takeIf(UiThemeCanvases::isValid)
+            if (!stored.gestures.isEmpty) return null
+            return stored.copy(gestures = sharedGestures(preferences, themeId)).takeIf(UiThemeCanvases::isValid)
+        }
+
+        private fun readLayouts(preferences: Preferences, themeId: String, orientation: ThemeLayoutOrientation): UiThemeCanvases? {
+            val stored = preferences[key(themeId, orientation)] ?: return UiThemeCanvases()
             return try {
-                Json.decodeFromString<UiThemeCanvases>(stored).takeIf(UiThemeCanvases::isValid)
+                Json.decodeFromString<UiThemeCanvases>(stored)
             } catch (_: SerializationException) {
                 null
             }
         }
 
-        fun store(preferences: MutablePreferences, themeId: String, canvases: UiThemeCanvases) {
-            if (canvases.isEmpty) preferences.remove(key(themeId))
-            else preferences[key(themeId)] = Json.encodeToString(canvases)
+        fun sharedGestures(preferences: Preferences, themeId: String): UiGestureProfile =
+            readLayouts(preferences, themeId, ThemeLayoutOrientation.PORTRAIT)?.gestures
+                ?.takeIf { UiThemeCanvases(gestures = it).isValid } ?: UiGestureProfile()
+
+        fun store(
+            preferences: MutablePreferences,
+            themeId: String,
+            canvases: UiThemeCanvases,
+            orientation: ThemeLayoutOrientation = ThemeLayoutOrientation.PORTRAIT,
+        ) {
+            if (orientation == ThemeLayoutOrientation.PORTRAIT) {
+                write(preferences, themeId, orientation, canvases)
+            } else {
+                write(preferences, themeId, orientation, canvases.copy(gestures = UiGestureProfile()))
+                if (canvases.gestures != sharedGestures(preferences, themeId)) {
+                    val portrait = savedLayouts(preferences, themeId)
+                    write(preferences, themeId, ThemeLayoutOrientation.PORTRAIT, portrait.copy(gestures = canvases.gestures))
+                }
+            }
         }
 
-        fun key(themeId: String) = stringPreferencesKey("$CANVAS_PREFIX$themeId")
+        private fun write(
+            preferences: MutablePreferences,
+            themeId: String,
+            orientation: ThemeLayoutOrientation,
+            canvases: UiThemeCanvases,
+        ) {
+            val key = key(themeId, orientation)
+            if (canvases.isEmpty) preferences.remove(key)
+            else preferences[key] = Json.encodeToString(canvases)
+        }
 
-        fun themeForKey(key: String): String? = key.takeIf { it.startsWith(CANVAS_PREFIX) }?.removePrefix(CANVAS_PREFIX)
+        fun key(themeId: String, orientation: ThemeLayoutOrientation = ThemeLayoutOrientation.PORTRAIT) =
+            stringPreferencesKey(CANVAS_PREFIX + orientation.storageId(themeId))
+
+        fun themeForKey(key: String): String? = key.takeIf { it.startsWith(CANVAS_PREFIX) }
+            ?.removePrefix(CANVAS_PREFIX)?.let { ThemeLayoutOrientation.themeId(it) }
     }
 }

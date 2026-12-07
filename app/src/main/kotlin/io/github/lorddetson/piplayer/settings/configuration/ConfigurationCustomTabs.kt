@@ -63,4 +63,5 @@ private fun ThemeLayoutPatch.referencedCustomTabIds(): Set<String> = buildSet {
         gestures = gestures?.value ?: UiGestureProfile(),
     )
     addAll(savedCanvases.referencedCustomTabIds())
+    landscape?.value?.let { addAll(it.referencedCustomTabIds()) }
 }

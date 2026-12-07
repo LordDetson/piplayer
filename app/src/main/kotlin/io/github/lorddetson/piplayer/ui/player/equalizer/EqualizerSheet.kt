@@ -65,6 +65,9 @@ internal fun EqualizerSheet(openAndroidPanel: (() -> Unit)?, onDismiss: () -> Un
     val scope = rememberCoroutineScope()
     var status by rememberSaveable { mutableStateOf<Int?>(null) }
     var exportedDocument by rememberSaveable { mutableStateOf<String?>(null) }
+    var presetDialog by rememberSaveable(stateSaver = equalizerPresetDialogSaver) {
+        mutableStateOf<EqualizerPresetDialog>(EqualizerPresetDialog.Closed)
+    }
     val states = remember(store) { store.states.catch { if (it !is IOException) throw it } }
     val state by states.collectAsStateWithLifecycle(initialValue = null)
     val update: ((EqualizerOptions) -> EqualizerOptions) -> Unit = { transform ->
@@ -150,9 +153,7 @@ internal fun EqualizerSheet(openAndroidPanel: (() -> Unit)?, onDismiss: () -> Un
                         selectSaved = { preset ->
                             scope.launch { status = if (store.select(preset)) null else R.string.equalizer_write_failed }
                         },
-                        save = { name, previous, useCurrent -> store.save(name, previous, useCurrent) },
-                        delete = store::delete,
-                        export = export,
+                        showDialog = { presetDialog = it },
                     )
                 }
                 item {
@@ -206,6 +207,14 @@ internal fun EqualizerSheet(openAndroidPanel: (() -> Unit)?, onDismiss: () -> Un
                 }
             }
         }
+        EqualizerPresetDialogs(
+            dialog = presetDialog,
+            presets = state?.presets,
+            showDialog = { presetDialog = it },
+            save = store::save,
+            delete = store::delete,
+            export = export,
+        )
     }
 }
 

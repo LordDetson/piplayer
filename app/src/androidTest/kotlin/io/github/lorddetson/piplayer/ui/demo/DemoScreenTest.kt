@@ -1,5 +1,7 @@
 package io.github.lorddetson.piplayer.ui.demo
 
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -108,6 +110,31 @@ class DemoScreenTest {
         await("demo-tag-preview")
         compose.onNodeWithTag("demo-exit").performClick()
         compose.waitUntilExactlyOneExists(hasText(text(R.string.settings_title)), timeoutMillis = 10_000)
+    }
+
+    @Test
+    fun rotationKeepsTheDemoTrackAndItsPausedPosition() {
+        val scenario = compose.activityRule.scenario
+        var originalOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        scenario.onActivity { originalOrientation = it.requestedOrientation }
+        try {
+            openDemo()
+            click("demo-play-quiet-orbit")
+            await(PlayerTags.NOW_PLAYING)
+            compose.waitUntilExactlyOneExists(HasDemoPlaybackProgress, timeoutMillis = 5_000)
+            scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+            compose.waitUntil(10_000) {
+                var orientation = Configuration.ORIENTATION_UNDEFINED
+                scenario.onActivity { orientation = it.resources.configuration.orientation }
+                orientation == Configuration.ORIENTATION_LANDSCAPE
+            }
+            await(PlayerTags.NOW_PLAYING)
+            compose.waitUntilExactlyOneExists(hasText(text(R.string.demo_quiet_orbit)), timeoutMillis = 5_000)
+            compose.waitUntilExactlyOneExists(HasDemoPlaybackProgress, timeoutMillis = 5_000)
+            compose.onNodeWithContentDescription(text(R.string.player_play)).assertExists()
+        } finally {
+            scenario.onActivity { it.requestedOrientation = originalOrientation }
+        }
     }
 
     private fun queueOf(controller: MediaController) = onMain {

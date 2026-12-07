@@ -1,5 +1,6 @@
 package io.github.lorddetson.piplayer.ui.demo
 
+import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
@@ -22,11 +23,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -36,7 +36,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -47,6 +49,8 @@ import io.github.lorddetson.piplayer.R
 import io.github.lorddetson.piplayer.demo.DemoAudio
 import io.github.lorddetson.piplayer.demo.DemoTagLesson
 import io.github.lorddetson.piplayer.settings.ThemeMode
+import io.github.lorddetson.piplayer.ui.customization.LocalUiEditorDrafts
+import io.github.lorddetson.piplayer.ui.customization.UiEditorDrafts
 import io.github.lorddetson.piplayer.ui.player.NowPlaying
 import io.github.lorddetson.piplayer.ui.settings.label
 import io.github.lorddetson.piplayer.ui.theme.PiPlayerTheme
@@ -69,18 +73,15 @@ internal fun DemoScreen(onBack: () -> Unit) {
     val quietTitle = stringResource(R.string.demo_quiet_orbit)
     var lesson by rememberSaveable { mutableStateOf(DemoTagLesson.ORIGINAL) }
     var theme by rememberSaveable { mutableStateOf(ThemeMode.GRAPHITE) }
-    var showingPlayer by remember { mutableStateOf(false) }
-    var preparedFiles by remember { mutableStateOf<List<File>?>(null) }
-    val player = remember(context) {
-        val attributes = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
-        ExoPlayer.Builder(context).setAudioAttributes(attributes, true).setHandleAudioBecomingNoisy(true).build()
-    }
+    val demo: DemoPlaybackViewModel = viewModel { DemoPlaybackViewModel(context) }
+    val demoDrafts: UiEditorDrafts = viewModel()
+    val player = demo.player
 
-    DisposableEffect(player) { onDispose { player.release() } }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { player.pause() }
 
-    LaunchedEffect(context) {
-        preparedFiles = try {
+    LaunchedEffect(demo) {
+        if (demo.preparedFiles != null) return@LaunchedEffect
+        demo.preparedFiles = try {
             withContext(Dispatchers.IO) { prepareSamples(File(context.cacheDir, "demo-audio-v1")) }
         } catch (_: IOException) {
             emptyList()
@@ -93,13 +94,15 @@ internal fun DemoScreen(onBack: () -> Unit) {
 
     val back = {
         player.pause()
-        if (showingPlayer) showingPlayer = false else onBack()
+        if (demo.showingPlayer) demo.showingPlayer = false else onBack()
     }
     BackHandler(onBack = back)
 
     PiPlayerTheme(mode = theme) {
-        if (showingPlayer) {
-            NowPlaying(player = player, cover = null, onClose = back)
+        if (demo.showingPlayer) {
+            CompositionLocalProvider(LocalUiEditorDrafts provides demoDrafts) {
+                NowPlaying(player = player, cover = null, onClose = back)
+            }
         } else {
             Scaffold(
                 modifier = Modifier.fillMaxSize().testTag("demo-screen"),
@@ -119,7 +122,7 @@ internal fun DemoScreen(onBack: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     Text(stringResource(R.string.demo_music), style = MaterialTheme.typography.titleLarge)
-                    val files = preparedFiles
+                    val files = demo.preparedFiles
                     when {
                         files == null -> Text(stringResource(R.string.demo_audio_preparing))
                         files.isEmpty() -> Text(stringResource(R.string.demo_audio_error), color = MaterialTheme.colorScheme.error)
@@ -135,7 +138,7 @@ internal fun DemoScreen(onBack: () -> Unit) {
                                     player.setMediaItem(item)
                                     player.prepare()
                                     player.play()
-                                    showingPlayer = true
+                                    demo.showingPlayer = true
                                 },
                             ) { Text(title) }
                         }
@@ -156,6 +159,16 @@ internal fun DemoScreen(onBack: () -> Unit) {
             }
         }
     }
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
+private class DemoPlaybackViewModel(context: Context) : ViewModel() {
+    private val attributes = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
+    val player = ExoPlayer.Builder(context).setAudioAttributes(attributes, true).setHandleAudioBecomingNoisy(true).build()
+    var showingPlayer by mutableStateOf(false)
+    var preparedFiles by mutableStateOf<List<File>?>(null)
+
+    override fun onCleared() = player.release()
 }
 
 @Composable

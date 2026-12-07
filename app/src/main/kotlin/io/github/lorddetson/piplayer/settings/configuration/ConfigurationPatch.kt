@@ -74,6 +74,7 @@ internal data class ThemeLayoutPatch(
     val gestures: Explicit<UiGestureProfile>? = null,
     val shapes: Explicit<ThemeShapes>? = null,
     val libraryRows: Explicit<LibraryRowOptions>? = null,
+    val landscape: Explicit<ThemeLayoutPatch>? = null,
 )
 
 /** An omitted patch leaves the value alone, while an explicit null removes its stored override. */

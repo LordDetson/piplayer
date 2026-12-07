@@ -8,12 +8,15 @@ import io.github.lorddetson.piplayer.settings.MiniPlayerPanel
 import io.github.lorddetson.piplayer.settings.NowPlayingElement
 import io.github.lorddetson.piplayer.settings.NowPlayingPanel
 import io.github.lorddetson.piplayer.settings.NowPlayingRow
+import io.github.lorddetson.piplayer.settings.ThemeLayoutOrientation.LANDSCAPE
 import io.github.lorddetson.piplayer.settings.UiBuiltInGesture
 import io.github.lorddetson.piplayer.settings.UiCanvasItem
 import io.github.lorddetson.piplayer.settings.UiCanvasLayout
 import io.github.lorddetson.piplayer.settings.UiGestureAction
 import io.github.lorddetson.piplayer.settings.UiGestureActionId
+import io.github.lorddetson.piplayer.settings.UiGestureBinding
 import io.github.lorddetson.piplayer.settings.UiGestureEnvironment
+import io.github.lorddetson.piplayer.settings.UiGestureProfile
 import io.github.lorddetson.piplayer.settings.UiSurface
 import io.github.lorddetson.piplayer.settings.UiThemeCanvases
 import io.github.lorddetson.piplayer.settings.librarytabs.BuiltInLibraryTab
@@ -53,19 +56,34 @@ private data class SurfaceComponents(
     val contexts: Set<String> = emptySet(),
 )
 
-/** Checks the same stock and placed component spaces used by the panel editor after inheritance and workspace masking. */
-internal fun validateConfigurationLayout(
+internal data class ConfigurationGestureEnvironment(
+    val mounted: UiGestureEnvironment,
+    val references: UiGestureEnvironment,
+    val known: Set<String>,
+    val clicks: Set<String>,
+) {
+    fun supports(binding: UiGestureBinding): Boolean {
+        val target = binding.action.targetId
+        return references.reaches(binding.slot.target) && binding.timelines.all { references.reaches(it.target) } &&
+            (target == null || target in known && (binding.action.id != UiGestureActionId.STOCK_CLICK || target in clicks))
+    }
+}
+
+/** Builds the stock and placed component spaces after inheritance and workspace masking. */
+internal fun configurationGestureEnvironments(
     canvases: UiThemeCanvases,
     library: LibraryPanelLayout,
     player: NowPlayingPanel,
     miniPlayer: MiniPlayerPanel,
     navigation: BottomNavigationLayout,
     allowDormantLibraryGestures: Boolean,
-): Boolean {
-    if (!canvases.isValid) return false
+    surfaces: List<UiSurface> = UiSurface.entries,
+): Map<UiSurface, ConfigurationGestureEnvironment>? {
+    if (!canvases.isValid) return null
 
     val workspace = effectiveComponents(workspaceBlocks, canvases.panels[UiSurface.LIBRARY_WORKSPACE])
-    for (surface in UiSurface.entries) {
+    val result = mutableMapOf<UiSurface, ConfigurationGestureEnvironment>()
+    for (surface in surfaces) {
         val source = when (surface) {
             UiSurface.LIBRARY -> {
                 val libraryTabIds = library.tabs.order.mapTo(mutableSetOf()) { "tab:$it" }
@@ -108,9 +126,8 @@ internal fun validateConfigurationLayout(
         if (layout != null && !known.containsAll(
                 layout.items.map(UiCanvasItem::id) + layout.hiddenStock.orEmpty() + layout.groups.flatten() + layout.labelDisplays.keys,
             )
-        ) return false
+        ) return null
 
-        val profile = canvases.gestures.surfaces[surface] ?: continue
         val hiddenCustomTabs = if (surface == UiSurface.LIBRARY) {
             library.tabs.hidden.filter(::isCustomTabId).mapTo(mutableSetOf()) { "tab:$it" }
         } else emptySet()
@@ -149,15 +166,36 @@ internal fun validateConfigurationLayout(
             else -> visible
         }
         val references = environment.copy(components = referenceComponents + hiddenCustomTabs + dormantFooter)
-        if (profile.unbound.any { !known.containsAll(it.target.members) }) return false
-        if (profile.bindings.any { binding ->
-                val target = binding.action.targetId
-                !references.reaches(binding.slot.target) ||
-                    binding.timelines.any { !references.reaches(it.target) } ||
-                    target != null && (target !in known || binding.action.id == UiGestureActionId.STOCK_CLICK && target !in clicks)
+        result[surface] = ConfigurationGestureEnvironment(environment, references, known, clicks)
+    }
+    return result
+}
+
+internal fun validateConfigurationGestures(
+    profile: UiGestureProfile,
+    variants: List<Map<UiSurface, ConfigurationGestureEnvironment>>,
+    previous: UiGestureProfile = profile,
+    adaptiveLandscape: Set<UiSurface> = emptySet(),
+): Boolean {
+    for (surface in profile.surfaces.keys + previous.surfaces.keys) {
+        val assignments = profile.surfaces[surface]
+        val environments = variants.map { it.getValue(surface) }
+        if (assignments?.unbound.orEmpty().any { slot -> environments.none { it.known.containsAll(slot.target.members) } }) return false
+        if (assignments?.bindings.orEmpty().any { binding -> environments.none { it.supports(binding) } }) return false
+        for ((index, environment) in environments.withIndex()) {
+            if (surface in adaptiveLandscape && index == LANDSCAPE.ordinal) {
+                val mounted = environment.mounted
+                val active = profile.withAdaptiveStockFallback(surface, mounted)
+                val reachable = mounted.copy(stock = mounted.stock.filter { mounted.reaches(it.slot.target) })
+                if (active.validate(surface, reachable) != null) return false
+                continue
             }
-        ) return false
-        if (canvases.gestures.validate(surface, environment) != null) return false
+            val active = profile.withCompleteAssignments(surface, environment.mounted)
+            // Check the previous and proposed displacements even if a replacement is dormant here.
+            if (active.validate(surface, environment.mounted, previous = profile) != null ||
+                previous != profile && active.validate(surface, environment.mounted, previous = previous) != null
+            ) return false
+        }
     }
     return true
 }

@@ -5,6 +5,8 @@ import android.app.Instrumentation
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.media.audiofx.AudioEffect
 import android.net.Uri
 import android.os.Bundle
@@ -45,7 +47,9 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.swipe
@@ -87,6 +91,7 @@ import io.github.lorddetson.piplayer.settings.PlaybackOptions
 import io.github.lorddetson.piplayer.settings.PlaybackOptionsStore
 import io.github.lorddetson.piplayer.settings.ReplayGainMode
 import io.github.lorddetson.piplayer.settings.SettingsFiles
+import io.github.lorddetson.piplayer.settings.ThemeLayoutOrientation
 import io.github.lorddetson.piplayer.settings.ThemeMode
 import io.github.lorddetson.piplayer.settings.UiBuiltInGesture
 import io.github.lorddetson.piplayer.settings.UiCanvasBounds
@@ -100,6 +105,7 @@ import io.github.lorddetson.piplayer.settings.UiSurface
 import io.github.lorddetson.piplayer.settings.UiSurfaceGestures
 import io.github.lorddetson.piplayer.settings.UiTabDirection
 import io.github.lorddetson.piplayer.settings.UiThemeCanvases
+import io.github.lorddetson.piplayer.settings.equalizer.EqualizerStore
 import io.github.lorddetson.piplayer.tagging.TaggerTesting
 import io.github.lorddetson.piplayer.playback.SongSourceRule
 import io.github.lorddetson.piplayer.ui.player.EqualizerPanel
@@ -540,6 +546,33 @@ class PiPlayerAppTest {
         }
     }
 
+    @Test
+    fun rotatingKeepsTheEqualizerPresetNameDraft() =
+        withStockPlayerTheme(context, "now_playing_panel_", "ui_canvas_", "equalizer_") {
+            val scenario = compose.activityRule.scenario
+            var originalOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            scenario.onActivity { originalOrientation = it.requestedOrientation }
+            try {
+                rotate(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
+                playAndPause("Alpha")
+                openNowPlaying()
+                compose.onNode(hasContentDescription(text(R.string.player_equalizer)) and inNowPlaying)
+                    .performScrollTo().performClick()
+                compose.onNodeWithTag("equalizer-preset").performScrollTo().performClick()
+                compose.onNodeWithTag("equalizer-save-new").performClick()
+                compose.onNodeWithTag("equalizer-preset-name").performTextReplacement("Landscape draft")
+
+                rotate(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, Configuration.ORIENTATION_LANDSCAPE)
+
+                compose.waitUntilExactlyOneExists(hasTestTag("equalizer-preset-name") and hasText("Landscape draft"), 5_000)
+                compose.onNodeWithTag("equalizer-preset-save").performClick()
+                val store = EqualizerStore(context)
+                compose.waitUntil(5_000) { runBlocking { store.states.first().presets.any { it.name == "Landscape draft" } } }
+            } finally {
+                scenario.onActivity { it.requestedOrientation = originalOrientation }
+            }
+        }
+
     private fun openPlaybackOptions() {
         compose.onNodeWithTag(PlayerTags.MORE).performScrollTo().performClick()
         compose.onNodeWithTag("playback-options-menu").assertIsDisplayed().performClick()
@@ -643,6 +676,200 @@ class PiPlayerAppTest {
             compose.onNodeWithTag(BottomBarTags.SEARCH).performClick()
             compose.waitUntilExactlyOneExists(hasTestTag(SearchTags.FIELD), timeoutMillis = 5_000)
         }
+
+    @Test
+    fun rotatingSuspendsThePortraitDraftAndSavesTheLandscapeDraftSeparately() =
+        withStockPlayerTheme(context, "bottom_navigation_", "ui_canvas_") {
+            val scenario = compose.activityRule.scenario
+            var originalOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            scenario.onActivity { originalOrientation = it.requestedOrientation }
+            fun editNavigation() {
+                compose.onNodeWithTag(BottomBarTags.FIX).performTouchInput { longClick() }
+                compose.onNodeWithTag("ui_edit_mode").performClick()
+                compose.waitUntilExactlyOneExists(hasTestTag("ui_edit_done"), timeoutMillis = 5_000)
+            }
+            try {
+                rotate(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
+                editNavigation()
+                compose.onNodeWithTag("ui_component_nav:fix").performClick()
+                compose.onNodeWithTag("ui_edit_hide").performClick()
+
+                rotate(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, Configuration.ORIENTATION_LANDSCAPE)
+                compose.onNodeWithTag("ui_edit_done").assertDoesNotExist()
+                editNavigation()
+                compose.onNodeWithTag("ui_component_nav:search").performClick()
+                compose.onNodeWithTag("ui_edit_hide").performClick()
+                compose.onNodeWithTag("ui_edit_done").performClick()
+                compose.waitUntilDoesNotExist(hasTestTag("ui_edit_done"), timeoutMillis = 5_000)
+                compose.onNodeWithTag(BottomBarTags.SEARCH).assertDoesNotExist()
+                compose.onNodeWithTag(BottomBarTags.FIX).assertIsDisplayed()
+
+                rotate(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
+                compose.waitUntilExactlyOneExists(hasTestTag("ui_edit_done"), timeoutMillis = 5_000)
+                compose.onNodeWithTag("ui_component_nav:fix").assertDoesNotExist()
+                compose.onNodeWithTag("ui_component_nav:search").assertIsDisplayed()
+                compose.onNodeWithTag("ui_edit_done").performClick()
+                compose.waitUntilDoesNotExist(hasTestTag("ui_edit_done"), timeoutMillis = 5_000)
+                compose.onNodeWithTag(BottomBarTags.FIX).assertDoesNotExist()
+                compose.onNodeWithTag(BottomBarTags.SEARCH).assertIsDisplayed()
+            } finally {
+                scenario.onActivity { it.requestedOrientation = originalOrientation }
+            }
+        }
+
+    @Test
+    fun aWideLandscapeLibraryKeepsTheTabsBesideTheSongList() =
+        withStockPlayerTheme(context, "library_panel_", "ui_canvas_", "bottom_navigation_") {
+            val scenario = compose.activityRule.scenario
+            var originalOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            scenario.onActivity { originalOrientation = it.requestedOrientation }
+            try {
+                rotate(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, Configuration.ORIENTATION_LANDSCAPE)
+                compose.waitUntilExactlyOneExists(hasTestTag(SongsTags.LIST), timeoutMillis = 10_000)
+                val tabs = compose.onNodeWithTag(LibraryTags.TABS).getBoundsInRoot()
+                val songs = compose.onNodeWithTag(SongsTags.LIST).getBoundsInRoot()
+                assertThat(tabs.right).describedAs("the library tabs end before the song list").isLessThanOrEqualTo(songs.left)
+                assertThat(tabs.bottom).describedAs("the library tabs share a row with the song list").isGreaterThan(songs.top)
+            } finally {
+                scenario.onActivity { it.requestedOrientation = originalOrientation }
+            }
+        }
+
+    @Test
+    fun rotatingNowPlayingKeepsTheTrackAndMovesTheCoverBesideItsTitle() =
+        withStockPlayerTheme(context, "now_playing_panel_", "ui_canvas_") {
+            val scenario = compose.activityRule.scenario
+            var originalOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            scenario.onActivity { originalOrientation = it.requestedOrientation }
+            try {
+                rotate(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
+                playAndPause("Alpha")
+                openNowPlaying()
+
+                rotate(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, Configuration.ORIENTATION_LANDSCAPE)
+
+                val artwork = compose.onNode(
+                    (cover or hasTestTag(PlayerTags.COVER_PLACEHOLDER)) and inNowPlaying,
+                    useUnmergedTree = true,
+                )
+                    .assertIsDisplayed().getBoundsInRoot()
+                val title = compose.onNode(hasText("Alpha") and inNowPlaying).assertIsDisplayed().getBoundsInRoot()
+                assertThat(artwork.right).describedAs("the cover ends before the playing track's title")
+                    .isLessThan(title.left)
+                assertThat(artwork.bottom).isGreaterThan(title.top)
+                onMain { assertThat(controller.mediaMetadata.title).isEqualTo("Alpha") }
+            } finally {
+                scenario.onActivity { it.requestedOrientation = originalOrientation }
+            }
+        }
+
+    @Test
+    fun anAbsoluteLandscapeWorkspaceStartsInsideTheSystemInsets() =
+        withStockPlayerTheme(context, "library_panel_", "ui_canvas_") {
+            val scenario = compose.activityRule.scenario
+            var originalOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            scenario.onActivity { originalOrientation = it.requestedOrientation }
+            val orientation = ThemeLayoutOrientation.LANDSCAPE
+            try {
+                val theme = AppearanceSettings(context).read(orientation).themeId
+                val layout = UiCanvasLayout(listOf(UiCanvasItem("workspace:toolbar", UiCanvasBounds(0, 0, 800, 200))))
+                assertThat(runBlocking { UiCanvasSettings(context).save(theme, UiSurface.LIBRARY_WORKSPACE, layout, orientation) }).isTrue()
+                rotate(ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE, Configuration.ORIENTATION_LANDSCAPE)
+                compose.waitUntilExactlyOneExists(hasTestTag("ui_component_workspace:toolbar"), timeoutMillis = 5_000)
+                var safeTop = 0
+                var safeLeft = 0
+                scenario.onActivity {
+                    val root = ViewCompat.getRootWindowInsets(it.window.decorView)
+                    val safe = root?.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+                    safeTop = checkNotNull(safe).top
+                    safeLeft = safe.left
+                }
+                val toolbar = compose.onNodeWithTag("ui_component_workspace:toolbar").fetchSemanticsNode().boundsInRoot
+                assertThat(toolbar.top).describedAs("the canvas starts below the system bars").isGreaterThanOrEqualTo(safeTop.toFloat())
+                assertThat(toolbar.left).describedAs("the canvas starts past the inset on the left").isGreaterThanOrEqualTo(safeLeft.toFloat())
+            } finally {
+                scenario.onActivity { it.requestedOrientation = originalOrientation }
+            }
+        }
+
+    @Test
+    fun aLandscapeLibraryKeepsTabsReachableWithTheMiniPlayerVisible() =
+        withStockPlayerTheme(context, "library_panel_", "ui_canvas_", "bottom_navigation_") {
+            val scenario = compose.activityRule.scenario
+            var originalOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            scenario.onActivity { originalOrientation = it.requestedOrientation }
+            try {
+                playAndPause("Alpha")
+                rotate(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, Configuration.ORIENTATION_LANDSCAPE)
+                compose.onNodeWithTag(PlayerTags.MINI_PLAYER).assertIsDisplayed()
+                val folders = compose.onNode(hasText(text(R.string.tab_folders)) and hasAnyAncestor(hasTestTag(LibraryTags.TABS)))
+                folders.performScrollTo().assertIsDisplayed().performClick()
+                folders.assertIsSelected()
+            } finally {
+                scenario.onActivity { it.requestedOrientation = originalOrientation }
+            }
+        }
+
+    @Test
+    fun rotatingKeepsTheQueueOpenAndReturnsToNowPlaying() =
+        withStockPlayerTheme(context, "now_playing_panel_", "ui_canvas_", "bottom_navigation_") {
+            val scenario = compose.activityRule.scenario
+            var originalOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            scenario.onActivity { originalOrientation = it.requestedOrientation }
+            try {
+                rotate(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
+                playAndPause("Alpha")
+                onMain { controller.seekTo(500) }
+                openNowPlaying()
+                compose.onNode(hasContentDescription(text(R.string.queue_open)) and inNowPlaying).performClick()
+                compose.waitUntilExactlyOneExists(hasTestTag(QueueTags.LIST), timeoutMillis = 5_000)
+                val trackCount = onMain { controller.mediaItemCount }
+
+                rotate(ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE, Configuration.ORIENTATION_LANDSCAPE)
+                compose.onNodeWithTag(QueueTags.LIST).assertIsDisplayed()
+                assertThat(onMain { controller.mediaMetadata.title.toString() }).isEqualTo("Alpha")
+                assertThat(onMain { controller.mediaItemCount }).isEqualTo(trackCount)
+                assertThat(onMain { controller.currentPosition }).isEqualTo(500L)
+
+                back { it.onBackPressed() }
+                compose.waitUntilExactlyOneExists(hasTestTag(PlayerTags.NOW_PLAYING), timeoutMillis = 5_000)
+                compose.onNodeWithTag(PlayerTags.NOW_PLAYING).assertIsDisplayed()
+            } finally {
+                scenario.onActivity { it.requestedOrientation = originalOrientation }
+            }
+        }
+
+    @Test
+    fun fixSummaryAndQueueAreOnTheSameScrollableSurfaceInLandscape() =
+        withStockPlayerTheme(context, "ui_canvas_", "bottom_navigation_") {
+            val scenario = compose.activityRule.scenario
+            var originalOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            scenario.onActivity { originalOrientation = it.requestedOrientation }
+            try {
+                playAndPause("Alpha")
+                rotate(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, Configuration.ORIENTATION_LANDSCAPE)
+                compose.onNodeWithTag(BottomBarTags.FIX).performClick()
+                compose.waitUntilExactlyOneExists(hasTestTag(FixTags.LIST), timeoutMillis = 5_000)
+                val list = compose.onNodeWithTag(FixTags.LIST)
+                list.performScrollToNode(hasTestTag(FixTags.NEEDS_ATTENTION))
+                compose.onNodeWithTag(FixTags.NEEDS_ATTENTION).assertIsDisplayed()
+                list.performScrollToNode(hasTestTag(FixTags.COUNTERS))
+                compose.onNodeWithTag(FixTags.COUNTERS).assertIsDisplayed()
+            } finally {
+                scenario.onActivity { it.requestedOrientation = originalOrientation }
+            }
+        }
+
+    private fun rotate(request: Int, expected: Int) {
+        val scenario = compose.activityRule.scenario
+        scenario.onActivity { it.requestedOrientation = request }
+        compose.waitUntil(timeoutMillis = 10_000) {
+            var actual = Configuration.ORIENTATION_UNDEFINED
+            scenario.onActivity { actual = it.resources.configuration.orientation }
+            actual == expected
+        }
+        compose.waitForIdle()
+    }
 
     @Test
     fun aBorrowedQueueButtonCanRunItsOriginalActionFromAReboundGesture() =

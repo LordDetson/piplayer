@@ -26,6 +26,8 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,7 +41,10 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.lorddetson.piplayer.R
 import io.github.lorddetson.piplayer.library.customtabs.CustomTabDefinition
 import io.github.lorddetson.piplayer.library.customtabs.CustomTabRecord
@@ -62,15 +67,35 @@ import io.github.lorddetson.piplayer.ui.playlists.smartListName
 import io.github.lorddetson.piplayer.userdata.PlaylistSummary
 import io.github.lorddetson.piplayer.userdata.UserData
 import io.github.lorddetson.piplayer.userdata.byName
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 internal sealed interface CustomTabDialog {
-    data object Create : CustomTabDialog
+    class Create : CustomTabDialog
     data class Edit(val tab: CustomTabRecord) : CustomTabDialog
     data class Rebind(val tab: CustomTabRecord) : CustomTabDialog
     data class Delete(val tab: CustomTabRecord) : CustomTabDialog
 }
+
+private class CustomTabDialogModel : ViewModel() {
+    val dialog = mutableStateOf<CustomTabDialog?>(null)
+    private var editor: Pair<CustomTabDialog, CustomTabEditorDraft>? = null
+
+    fun draftFor(request: CustomTabDialog, existing: CustomTabRecord? = null): CustomTabEditorDraft =
+        editor?.takeIf { it.first === request }?.second
+            ?: CustomTabEditorDraft(existing).also { editor = request to it }
+
+    fun clearDraft() {
+        editor = null
+    }
+}
+
+@Composable
+private fun customTabDialogModel(): CustomTabDialogModel = viewModel { CustomTabDialogModel() }
+
+@Composable
+internal fun rememberCustomTabDialog(): MutableState<CustomTabDialog?> = customTabDialogModel().dialog
 
 @Composable
 internal fun CustomTabDialogs(
@@ -81,33 +106,41 @@ internal fun CustomTabDialogs(
     onDismiss: () -> Unit,
     onCreated: () -> Unit,
 ) {
+    val model = customTabDialogModel()
+    val close = {
+        model.clearDraft()
+        onDismiss()
+    }
     val scope = rememberCoroutineScope()
     val failed = stringResource(R.string.custom_tab_write_failed)
     when (dialog) {
-        CustomTabDialog.Create -> CustomTabEditor(
-            existing = null, foldersAllowed, onCancel = onDismiss, onSaved = { onCreated(); onDismiss() },
+        is CustomTabDialog.Create -> CustomTabEditor(
+            model.draftFor(dialog), foldersAllowed, model.viewModelScope,
+            onCancel = close, onSaved = { onCreated(); close() },
         ) { name, draft -> settings.create(name, checkNotNull(draft), select = true) }
-        is CustomTabDialog.Edit -> CustomTabEditor(dialog.tab, foldersAllowed, onDismiss, onDismiss) { name, draft ->
+        is CustomTabDialog.Edit -> CustomTabEditor(
+            model.draftFor(dialog, dialog.tab), foldersAllowed, model.viewModelScope, onCancel = close, onSaved = close,
+        ) { name, draft ->
             settings.edit(dialog.tab, name, draft)
         }
-        is CustomTabDialog.Rebind -> CustomTabSourcePicker(dialog.tab.definition.source.kindForEditor, foldersAllowed, onDismiss) { draft ->
-            onDismiss()
+        is CustomTabDialog.Rebind -> CustomTabSourcePicker(dialog.tab.definition.source.kindForEditor, foldersAllowed, close) { draft ->
+            close()
             scope.launch {
                 if (settings.rebind(dialog.tab, draft) != CustomTabWrite.STORED) snackbar.showSnackbar(failed)
             }
         }
         is CustomTabDialog.Delete -> AlertDialog(
-            onDismissRequest = onDismiss,
+            onDismissRequest = close,
             title = { Text(stringResource(R.string.custom_tab_delete_confirm, dialog.tab.definition.name)) },
             confirmButton = {
                 TextButton(onClick = {
-                    onDismiss()
+                    close()
                     scope.launch {
                         if (settings.delete(dialog.tab) != CustomTabWrite.STORED) snackbar.showSnackbar(failed)
                     }
                 }) { Text(stringResource(R.string.playlist_delete)) }
             },
-            dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.dialog_cancel)) } },
+            dismissButton = { TextButton(onClick = close) { Text(stringResource(R.string.dialog_cancel)) } },
         )
         null -> Unit
     }
@@ -127,26 +160,43 @@ internal val CustomTabTemplateSource.kindForEditor: CustomTabSourceKind get() = 
     is CustomTabTemplateSource.Rules -> CustomTabSourceKind.RULES
 }
 
+private class CustomTabEditorDraft(val existing: CustomTabRecord?) {
+    private val source = existing?.definition?.source
+    private val oldRules = (source as? CustomTabTemplateSource.Rules)?.rules
+    val name = mutableStateOf(existing?.definition?.name.orEmpty())
+    val sourceKind = mutableStateOf(source?.kindForEditor ?: CustomTabSourceKind.PLAYLIST)
+    val choice = mutableStateOf<CustomTabSourceDraft?>(null)
+    val choosing = mutableStateOf(false)
+    val match = mutableStateOf(oldRules?.match ?: TagRuleMatch.ALL)
+    val rules = mutableStateOf(oldRules?.rules?.map(::RuleDraft) ?: listOf(RuleDraft()))
+    var saving by mutableStateOf(false)
+    var result by mutableStateOf<CustomTabWrite?>(null)
+}
+
 @Composable
-internal fun CustomTabEditor(
-    existing: CustomTabRecord?,
+private fun CustomTabEditor(
+    draft: CustomTabEditorDraft,
     foldersAllowed: Boolean,
+    scope: CoroutineScope,
     onCancel: () -> Unit,
     onSaved: () -> Unit,
     save: suspend (String, CustomTabSourceDraft?) -> CustomTabWrite,
 ) {
-    val previous = existing?.definition?.source
-    val previousKind = previous?.kindForEditor
-    val oldRules = (previous as? CustomTabTemplateSource.Rules)?.rules
-    var name by remember(existing) { mutableStateOf(existing?.definition?.name.orEmpty()) }
-    var sourceKind by remember(existing) { mutableStateOf(previousKind ?: CustomTabSourceKind.PLAYLIST) }
-    var choice by remember(existing) { mutableStateOf<CustomTabSourceDraft?>(null) }
-    var choosing by remember { mutableStateOf(false) }
-    var match by remember(existing) { mutableStateOf(oldRules?.match ?: TagRuleMatch.ALL) }
-    var rules by remember(existing) { mutableStateOf(oldRules?.rules?.map(::RuleDraft) ?: listOf(RuleDraft())) }
-    var saving by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
+    val existing = draft.existing
+    val previousKind = existing?.definition?.source?.kindForEditor
+    var name by draft.name
+    var sourceKind by draft.sourceKind
+    var choice by draft.choice
+    var choosing by draft.choosing
+    var match by draft.match
+    var rules by draft.rules
+    val result = draft.result
+    val saving = draft.saving || result == CustomTabWrite.STORED
+    val failed = result != null && result != CustomTabWrite.STORED
+    // The resumed dialog handles completion even when the save finished during recreation.
+    LaunchedEffect(result) {
+        if (result == CustomTabWrite.STORED) onSaved()
+    }
 
     val ruleSet = remember(match, rules) {
         val parsed = rules.mapNotNull(RuleDraft::toRule)
@@ -204,13 +254,16 @@ internal fun CustomTabEditor(
         confirmButton = {
             TextButton(
                 onClick = {
-                    val savedName = name
-                    saving = true
-                    scope.launch {
-                        val result = save(savedName, source)
-                        saving = false
-                        failed = result != CustomTabWrite.STORED
-                        if (!failed) onSaved()
+                    if (!draft.saving && draft.result != CustomTabWrite.STORED) {
+                        val savedName = name
+                        draft.saving = true
+                        scope.launch {
+                            try {
+                                draft.result = save(savedName, source)
+                            } finally {
+                                draft.saving = false
+                            }
+                        }
                     }
                 },
                 enabled = canSave && !saving,

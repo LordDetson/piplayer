@@ -32,7 +32,7 @@ class ConfigurationAudioEffectsTest {
         assertThat(file.data.first()).isEqualTo(before)
         val applied = store.apply(preview) as ConfigurationWriteResult.Applied
         val encoded = Json.parseToJsonElement(store.export().decodeToString()).jsonObject
-        assertThat(encoded.getValue("version").toString()).isEqualTo("7")
+        assertThat(encoded.getValue("version").toString()).isEqualTo("8")
         assertThat(encoded.getValue("playback").jsonObject).containsAllEntriesOf(Json.parseToJsonElement("{$EFFECTS}").jsonObject)
         assertThat(file.data.first()[unrelated]).isTrue()
         assertThat(store.undo(applied.undo)).isInstanceOf(ConfigurationWriteResult.Restored::class.java)

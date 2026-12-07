@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Test
 
 class UiGesturePersistenceTest {
     private val surface = UiSurface.NOW_PLAYING
-    private val target = UiGestureTarget.component("player:cover")
+    private val target = UiGestureTarget.component("now:cover")
     private val preset = UiGesturePreset(
         "triangle", "Triangle", (0 until 32).map { index ->
             val position = index / 31f
@@ -21,10 +21,10 @@ class UiGesturePersistenceTest {
     private val onlyPresets = UiGestureProfile(presets = listOf(preset))
     private val menuSlot = UiGestureSlot(target, UiGesture.builtIn(UiBuiltInGesture.LONG_PRESS))
     private val gestureSlot = UiGestureSlot(target, UiGesture.custom(preset.id))
-    private val openMenu = UiGestureAction(UiGestureActionId.CONTEXT_MENU, targetId = "player:cover")
+    private val openMenu = UiGestureAction(UiGestureActionId.CONTEXT_MENU, targetId = "now:cover")
     private val binding = UiGestureBinding(gestureSlot, openMenu, listOf(UiGestureMotionPreset.CARDS.timeline(target)))
     private val replacement = onlyPresets.editSurface(surface, UiSurfaceGestures().unbind(menuSlot).assign(binding))
-    private val environment = UiGestureEnvironment(setOf("player:cover"), emptyList(), listOf(UiGestureBinding(menuSlot, openMenu)))
+    private val environment = UiGestureEnvironment(setOf("now:cover"), emptyList(), listOf(UiGestureBinding(menuSlot, openMenu)))
 
     @Test
     fun `only a gesture profile requires version ten and legacy versions reject injected gesture fields`() {
@@ -77,7 +77,7 @@ class UiGesturePersistenceTest {
         val themeId = ThemeMode.SYSTEM.stored
         assertThat(settings.saveGestures(themeId, surface, null, replacement, environment)).isTrue()
         val noReplacement = UiGestureProfile().editSurface(surface, UiSurfaceGestures().unbind(menuSlot))
-        val hidden = UiCanvasLayout(emptyList(), hiddenStock = setOf("player:cover"))
+        val hidden = UiCanvasLayout(emptyList(), hiddenStock = setOf("now:cover"))
         assertThat(settings.saveGestures(themeId, surface, hidden, noReplacement, environment.copy(components = emptySet())))
             .isFalse()
         assertThat(settings.state.first().layouts).isEqualTo(UiThemeCanvases(gestures = replacement))
@@ -100,7 +100,7 @@ class UiGesturePersistenceTest {
     fun `a new override cannot evade validation when its source is simultaneously hidden`() = runBlocking<Unit> {
         val settings = UiCanvasSettings(MemoryDataStore())
         val unbind = UiGestureProfile().editSurface(surface, UiSurfaceGestures().unbind(menuSlot))
-        val hidden = UiCanvasLayout(emptyList(), hiddenStock = setOf("player:cover"))
+        val hidden = UiCanvasLayout(emptyList(), hiddenStock = setOf("now:cover"))
         val changed = settings.saveGestures(ThemeMode.SYSTEM.stored, surface, hidden, unbind,
             environment.copy(components = emptySet()))
         assertThat(changed).isFalse()
@@ -111,12 +111,12 @@ class UiGesturePersistenceTest {
     fun `hiding a displaced stock source preserves its coverage requirement across later saves`() = runBlocking<Unit> {
         val settings = UiCanvasSettings(MemoryDataStore())
         val themeId = ThemeMode.SYSTEM.stored
-        val another = UiGestureTarget.component("player:play")
+        val another = UiGestureTarget.component("now:play_pause")
         val alternate = binding.copy(slot = gestureSlot.copy(target = another), timelines = emptyList())
         val initial = onlyPresets.editSurface(surface, UiSurfaceGestures().unbind(menuSlot).assign(alternate))
         val active = environment.copy(components = environment.components + another.members)
-        val hidden = UiCanvasLayout(emptyList(), hiddenStock = setOf("player:cover"))
-        val stillReachable = active.copy(components = active.components - "player:cover")
+        val hidden = UiCanvasLayout(emptyList(), hiddenStock = setOf("now:cover"))
+        val stillReachable = active.copy(components = active.components - "now:cover")
         assertThat(settings.saveGestures(themeId, surface, null, initial, active)).isTrue()
         assertThat(settings.saveGestures(themeId, surface, hidden, initial, stillReachable)).isTrue()
         val afterHide = settings.state.first().layouts.gestures

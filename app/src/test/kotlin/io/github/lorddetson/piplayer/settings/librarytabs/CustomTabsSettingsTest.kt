@@ -10,12 +10,23 @@ import io.github.lorddetson.piplayer.settings.AppearanceSettings
 import io.github.lorddetson.piplayer.settings.CustomTheme
 import io.github.lorddetson.piplayer.settings.MemoryDataStore
 import io.github.lorddetson.piplayer.settings.ThemeMode
+import io.github.lorddetson.piplayer.settings.ThemeLayoutOrientation.LANDSCAPE
+import io.github.lorddetson.piplayer.settings.UiBuiltInGesture
 import io.github.lorddetson.piplayer.settings.UiCanvasBounds
 import io.github.lorddetson.piplayer.settings.UiCanvasItem
 import io.github.lorddetson.piplayer.settings.UiCanvasLayout
 import io.github.lorddetson.piplayer.settings.UiCanvasSettings
+import io.github.lorddetson.piplayer.settings.UiGesture
+import io.github.lorddetson.piplayer.settings.UiGestureAction
+import io.github.lorddetson.piplayer.settings.UiGestureActionId
+import io.github.lorddetson.piplayer.settings.UiGestureBinding
+import io.github.lorddetson.piplayer.settings.UiGestureMotionPreset
+import io.github.lorddetson.piplayer.settings.UiGestureProfile
+import io.github.lorddetson.piplayer.settings.UiGestureSlot
+import io.github.lorddetson.piplayer.settings.UiGestureTarget
 import io.github.lorddetson.piplayer.settings.UiLabelDisplay
 import io.github.lorddetson.piplayer.settings.UiSurface
+import io.github.lorddetson.piplayer.settings.UiSurfaceGestures
 import io.github.lorddetson.piplayer.settings.UiThemeCanvases
 import java.io.IOException
 import kotlinx.coroutines.flow.first
@@ -159,6 +170,10 @@ class CustomTabsSettingsTest {
             )
             for (theme in listOf(firstTheme, secondTheme)) {
                 UiCanvasSettings.store(preferences, theme, UiThemeCanvases(mapOf(UiSurface.LIBRARY to canvas)))
+                UiCanvasSettings.store(preferences, theme, UiThemeCanvases(mapOf(UiSurface.LIBRARY to canvas)), LANDSCAPE)
+                val panel = LibraryTabsSettings.panelOf(preferences, theme, LANDSCAPE)
+                val tabs = panel.tabs.copy(order = listOf(id) + (panel.tabs.order - id))
+                LibraryTabsSettings.storePanel(preferences, theme, panel.copy(tabs = tabs), LANDSCAPE)
             }
         }
 
@@ -170,9 +185,15 @@ class CustomTabsSettingsTest {
             val saved = file.data.first()
             assertFalse(saved[LibraryTabsSettings.panelKey(theme)].orEmpty().contains(id))
             assertFalse(saved[UiCanvasSettings.key(theme)].orEmpty().contains(id))
+            assertFalse(saved[LibraryTabsSettings.panelKey(theme, LANDSCAPE)].orEmpty().contains(id))
+            assertFalse(saved[UiCanvasSettings.key(theme, LANDSCAPE)].orEmpty().contains(id))
             assertEquals(
                 listOf(setOf("tab:genres", "tab:folders")),
                 UiCanvasSettings.savedLayouts(saved, theme).panels.getValue(UiSurface.LIBRARY).groups,
+            )
+            assertEquals(
+                listOf(setOf("tab:genres", "tab:folders")),
+                UiCanvasSettings.savedLayouts(saved, theme, LANDSCAPE).panels.getValue(UiSurface.LIBRARY).groups,
             )
         }
         assertFalse(UiCanvasSettings(file).setLabelDisplay(firstTheme, UiSurface.LIBRARY, component, UiLabelDisplay.TEXT_ONLY))
@@ -188,6 +209,34 @@ class CustomTabsSettingsTest {
         appearance.applyCustomTheme(theme, panel = LibraryPanelLayout())
         assertEquals(original, settings.tabs.first().single())
         assertEquals(BuiltInLibraryTab.ids + original.definition.id, layouts.layout.first().order)
+    }
+
+    @Test
+    fun `deleting a tab restores stock when the remaining substitute is incomplete in one orientation`() = runBlocking {
+        settings.create("Folder", folder)
+        val record = settings.tabs.first().single()
+        val custom = UiGestureTarget.component(record.definition.componentId)
+        val songs = UiGestureTarget.component("tab:songs")
+        val stock = UiGestureSlot(songs, UiGesture.builtIn(UiBuiltInGesture.TAP))
+        val action = UiGestureAction(UiGestureActionId.STOCK_CLICK, targetId = songs.members.single())
+        val deleted = UiGestureBinding(UiGestureSlot(custom, UiGesture.builtIn(UiBuiltInGesture.SWIPE_UP)), action)
+        val alternate = UiGestureBinding(
+            UiGestureSlot(songs, UiGesture.builtIn(UiBuiltInGesture.SWIPE_DOWN)), action,
+            listOf(UiGestureMotionPreset.FADE.timeline(UiGestureTarget.component("library:search"))),
+        )
+        val profile = UiGestureProfile(surfaces = mapOf(UiSurface.LIBRARY to
+            UiSurfaceGestures(listOf(deleted, alternate), setOf(stock))))
+        val hiddenToolbar = UiCanvasLayout(emptyList(), hiddenStock = setOf("workspace:toolbar"))
+        file.edit {
+            UiCanvasSettings.store(it, ThemeMode.SYSTEM.stored, UiThemeCanvases(gestures = profile))
+            UiCanvasSettings.store(it, ThemeMode.SYSTEM.stored,
+                UiThemeCanvases(mapOf(UiSurface.LIBRARY_WORKSPACE to hiddenToolbar), profile), LANDSCAPE)
+        }
+
+        assertEquals(CustomTabWrite.STORED, settings.delete(record))
+        val stored = UiCanvasSettings.sharedGestures(file.data.first(), ThemeMode.SYSTEM.stored)
+        assertEquals(UiSurfaceGestures(listOf(alternate)), stored.surfaces[UiSurface.LIBRARY])
+        assertTrue(settings.tabs.first().isEmpty())
     }
 
     companion object {

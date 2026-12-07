@@ -63,7 +63,7 @@ internal object ThemePackageShare {
             if (launched) {
                 snapshot.setLastModified(System.currentTimeMillis())
                 // Keep the file just dispatched, even when other entries have the same timestamp.
-                // At the codec's per-file limit, the retained snapshots occupy at most 8 MiB.
+                // At the codec's per-file limit, the retained snapshots occupy at most 24 MiB.
                 snapshots(checkNotNull(snapshot.parentFile))
                     .filter { it != snapshot && it !in pendingSnapshots }
                     .sortedByDescending(File::lastModified)

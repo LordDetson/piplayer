@@ -164,7 +164,7 @@ class ThemePackageCodecTest {
 
     @Test
     fun `future versions are distinguished from invalid schema markers`() {
-        assertThat(decode(document.replace(":1,", ":12,"))).isEqualTo(ThemePackageRead.UnsupportedVersion)
+        assertThat(decode(document.replace(":1,", ":13,"))).isEqualTo(ThemePackageRead.UnsupportedVersion)
         assertThat(decode(document.replace(":1,", ":6,"))).isEqualTo(ThemePackageRead.Invalid)
         assertThat(decode(document.replace(":1,", ":\"1\","))).isEqualTo(ThemePackageRead.Invalid)
         assertThat(decode(document.replace("\"version\":1,", ""))).isEqualTo(ThemePackageRead.Invalid)
@@ -287,7 +287,7 @@ class ThemePackageCodecTest {
         assertThat(decode(padded)).isInstanceOf(ThemePackageRead.Loaded::class.java)
         assertThat(decode("$padded ")).isEqualTo(ThemePackageRead.TooLarge)
         val canvas = """{"version":6,"name":"Test","base":"system","canvases":{"panels":{}}}"""
-            .padEnd(ThemePackageCodec.MAX_BYTES, ' ')
+            .padEnd(512 * 1024, ' ')
         assertThat(decode(canvas)).isInstanceOf(ThemePackageRead.Loaded::class.java)
         assertThat(decode("$canvas ")).isEqualTo(ThemePackageRead.TooLarge)
     }

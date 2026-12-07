@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -206,17 +207,23 @@ fun FixScreen(
         modifier = modifier,
         snackbarHost = { if (snackbar != null) SnackbarHost(snackbar) },
     ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize()) {
+        BoxWithConstraints(Modifier.padding(padding).fillMaxSize()) {
+            val compactHeight = maxHeight < 360.dp
             val hasFileRecoveries = onOpenHistory != null && recoveries.isNotEmpty()
             val hasBatchRecoveries = onOpenWrite != null && batches.orEmpty().any { it.uuid in batchWrites }
-            NeedsAttention(batches, hasRecoveries = hasFileRecoveries || hasBatchRecoveries)
-            Counters(batches)
-            when (batches) {
-                null -> Loading()
-                else -> BatchQueue(
-                    batches.orEmpty(), cards, onOpenReview, model::pause, model::resume, model::stop, onOpenWrite,
-                    recoveries, batchWrites, onOpenHistory,
-                )
+            val summary: @Composable () -> Unit = {
+                NeedsAttention(batches, hasRecoveries = hasFileRecoveries || hasBatchRecoveries)
+                Counters(batches)
+            }
+            Column {
+                if (!compactHeight || batches == null) summary()
+                when (batches) {
+                    null -> Loading()
+                    else -> BatchQueue(
+                        batches.orEmpty(), cards, onOpenReview, model::pause, model::resume, model::stop, onOpenWrite,
+                        recoveries, batchWrites, onOpenHistory, summary = if (compactHeight) summary else null,
+                    )
+                }
             }
         }
     }
@@ -287,13 +294,11 @@ private fun BatchQueue(
     recoveries: List<TagWriteRecovery>,
     batchWrites: Set<String>,
     onOpenHistory: ((Long) -> Unit)?,
+    summary: (@Composable () -> Unit)?,
 ) {
-    if (batches.isEmpty() && (recoveries.isEmpty() || onOpenHistory == null)) {
-        Text(
-            stringResource(R.string.fix_batches_none),
-            style = MaterialTheme.typography.bodyLarge,
-            modifier = Modifier.padding(16.dp).testTag(FixTags.LIST),
-        )
+    val empty = batches.isEmpty() && (recoveries.isEmpty() || onOpenHistory == null)
+    if (empty && summary == null) {
+        NoBatches(Modifier.testTag(FixTags.LIST))
         return
     }
     val rows = buildList {
@@ -305,6 +310,8 @@ private fun BatchQueue(
         }
     }
     LazyColumn(Modifier.fillMaxSize().testTag(FixTags.LIST)) {
+        if (summary != null) item(key = "fix-summary") { Column { summary() } }
+        if (empty) item(key = "fix-empty") { NoBatches() }
         if (onOpenHistory != null) {
             items(recoveries.distinctBy { it.target.identityId }, key = { "tag-recovery-${it.target.identityId}" }) { recovery ->
                 ListItem(
@@ -331,6 +338,11 @@ private fun BatchQueue(
             }
         }
     }
+}
+
+@Composable
+private fun NoBatches(modifier: Modifier = Modifier) {
+    Text(stringResource(R.string.fix_batches_none), modifier.padding(16.dp), style = MaterialTheme.typography.bodyLarge)
 }
 
 /** One batch: a dot of its status, its source, its start (and the ETA placeholder while processing), and its status. */

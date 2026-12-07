@@ -4,12 +4,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ListItem
@@ -23,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -33,9 +34,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import io.github.lorddetson.piplayer.R
+import io.github.lorddetson.piplayer.settings.configuration.ConfigurationJsonReader
 import io.github.lorddetson.piplayer.settings.equalizer.EqualizerEditorState
 import io.github.lorddetson.piplayer.settings.equalizer.EqualizerOptions
 import io.github.lorddetson.piplayer.settings.equalizer.EqualizerPreset
+import io.github.lorddetson.piplayer.settings.equalizer.equalizerPresetJson
+import io.github.lorddetson.piplayer.settings.equalizer.readEqualizerPreset
 import kotlinx.coroutines.launch
 
 private data class BuiltInPreset(val label: Int, val options: EqualizerOptions)
@@ -46,19 +50,49 @@ private val builtInPresets = listOf(
     BuiltInPreset(R.string.equalizer_preset_treble, EqualizerOptions(trebleDb = 5f, preampDb = -5f)),
 )
 
+internal sealed interface EqualizerPresetDialog {
+    data object Closed : EqualizerPresetDialog
+    data object Manage : EqualizerPresetDialog
+    data class Actions(val preset: EqualizerPreset) : EqualizerPresetDialog
+    data class Name(val previous: EqualizerPreset?) : EqualizerPresetDialog
+}
+
+// Store the snapshot that save and delete compare against, even if the preset changes while the dialog is open.
+internal val equalizerPresetDialogSaver = listSaver<EqualizerPresetDialog, String>(
+    save = { dialog ->
+        when (dialog) {
+            EqualizerPresetDialog.Closed -> emptyList()
+            EqualizerPresetDialog.Manage -> listOf("manage")
+            is EqualizerPresetDialog.Actions -> listOf("actions", equalizerPresetJson(dialog.preset).toString())
+            is EqualizerPresetDialog.Name -> dialog.previous?.let { listOf("edit", equalizerPresetJson(it).toString()) }
+                ?: listOf("new")
+        }
+    },
+    restore = { saved ->
+        when (saved.firstOrNull()) {
+            "manage" -> EqualizerPresetDialog.Manage
+            "actions" -> saved.getOrNull(1)?.let(::restorePreset)?.let { EqualizerPresetDialog.Actions(it) }
+            "edit" -> saved.getOrNull(1)?.let(::restorePreset)?.let { EqualizerPresetDialog.Name(it) }
+            "new" -> EqualizerPresetDialog.Name(null)
+            else -> null
+        }
+    },
+)
+
+private fun restorePreset(json: String): EqualizerPreset? = try {
+    readEqualizerPreset(ConfigurationJsonReader(json).read())
+} catch (_: IllegalArgumentException) {
+    null
+}
+
 @Composable
 internal fun EqualizerPresetPicker(
     state: EqualizerEditorState,
     selectBuiltIn: (EqualizerOptions) -> Unit,
     selectSaved: (EqualizerPreset) -> Unit,
-    save: suspend (String, EqualizerPreset?, Boolean) -> Boolean,
-    delete: suspend (EqualizerPreset) -> Boolean,
-    export: (EqualizerPreset) -> Unit,
+    showDialog: (EqualizerPresetDialog) -> Unit,
 ) {
     var menu by rememberSaveable { mutableStateOf(false) }
-    var manage by rememberSaveable { mutableStateOf(false) }
-    var actions by remember { mutableStateOf<EqualizerPreset?>(null) }
-    var editor by remember { mutableStateOf<PresetNameEditor?>(null) }
     val label = stringResource(R.string.equalizer_presets)
     val builtIn = builtInPresets.find { it.options.copy(enabled = state.options.enabled) == state.options }
     val selected = state.presets.find { it.options == state.options }?.name
@@ -87,55 +121,64 @@ internal fun EqualizerPresetPicker(
             }
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.equalizer_preset_save_new)) },
-                onClick = { menu = false; editor = PresetNameEditor(null) },
+                onClick = { menu = false; showDialog(EqualizerPresetDialog.Name(null)) },
                 modifier = Modifier.testTag("equalizer-save-new"),
             )
             if (state.presets.isNotEmpty()) {
                 DropdownMenuItem(
                     text = { Text(stringResource(R.string.equalizer_preset_manage)) },
-                    onClick = { menu = false; manage = true },
+                    onClick = { menu = false; showDialog(EqualizerPresetDialog.Manage) },
                     modifier = Modifier.testTag("equalizer-manage-presets"),
                 )
             }
         }
     }
+}
 
-    if (manage) {
-        AlertDialog(
-            onDismissRequest = { manage = false },
+@Composable
+internal fun EqualizerPresetDialogs(
+    dialog: EqualizerPresetDialog,
+    presets: List<EqualizerPreset>?,
+    showDialog: (EqualizerPresetDialog) -> Unit,
+    save: suspend (String, EqualizerPreset?, Boolean) -> Boolean,
+    delete: suspend (EqualizerPreset) -> Boolean,
+    export: (EqualizerPreset) -> Unit,
+) {
+    val dismiss = { showDialog(EqualizerPresetDialog.Closed) }
+    when (dialog) {
+        EqualizerPresetDialog.Closed -> Unit
+        EqualizerPresetDialog.Manage -> AlertDialog(
+            onDismissRequest = dismiss,
             title = { Text(stringResource(R.string.equalizer_preset_manage)) },
             text = {
-                LazyColumn(Modifier.heightIn(max = 360.dp)) {
-                    items(state.presets, key = EqualizerPreset::id) { preset ->
-                        ListItem(
-                            headlineContent = { Text(preset.name) },
-                            modifier = Modifier.testTag("equalizer-manage-preset-${preset.id}").clickable { manage = false; actions = preset },
-                        )
+                if (presets == null) {
+                    CircularProgressIndicator()
+                } else {
+                    LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                        items(presets, key = EqualizerPreset::id) { preset ->
+                            ListItem(
+                                headlineContent = { Text(preset.name) },
+                                modifier = Modifier.testTag("equalizer-manage-preset-${preset.id}")
+                                    .clickable { showDialog(EqualizerPresetDialog.Actions(preset)) },
+                            )
+                        }
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { manage = false }) { Text(stringResource(R.string.equalizer_close)) }
+                TextButton(onClick = dismiss) { Text(stringResource(R.string.equalizer_close)) }
             },
         )
-    }
-
-    actions?.let { preset ->
-        SavedPresetActions(
-            preset = preset,
-            onEdit = { actions = null; editor = PresetNameEditor(preset) },
-            onExport = { actions = null; export(preset) },
-            onDismiss = { actions = null },
+        is EqualizerPresetDialog.Actions -> SavedPresetActions(
+            preset = dialog.preset,
+            onEdit = { showDialog(EqualizerPresetDialog.Name(dialog.preset)) },
+            onExport = { dismiss(); export(dialog.preset) },
+            onDismiss = dismiss,
             delete = delete,
         )
-    }
-
-    editor?.let { entry ->
-        PresetNameDialog(entry.previous, save, onDismiss = { editor = null })
+        is EqualizerPresetDialog.Name -> PresetNameDialog(dialog.previous, save, onDismiss = dismiss)
     }
 }
-
-private data class PresetNameEditor(val previous: EqualizerPreset?)
 
 @Composable
 private fun SavedPresetActions(

@@ -8,6 +8,8 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import io.github.lorddetson.piplayer.settings.configuration.ConfigurationThemes
+import io.github.lorddetson.piplayer.settings.ThemeLayoutOrientation.LANDSCAPE
+import io.github.lorddetson.piplayer.settings.ThemeLayoutOrientation.PORTRAIT
 import io.github.lorddetson.piplayer.settings.librarytabs.LibraryPanelLayout
 import io.github.lorddetson.piplayer.settings.librarytabs.LibraryTabsSettings
 import io.github.lorddetson.piplayer.ui.customization.canRenderUiIcon
@@ -27,6 +29,7 @@ data class Appearance(
     val nowPlayingMoodBackground: Boolean = true,
     val shapes: ThemeShapes = ThemeShapes(),
     val libraryRows: LibraryRowOptions = LibraryRowOptions(),
+    val orientation: ThemeLayoutOrientation = ThemeLayoutOrientation.PORTRAIT,
 ) {
     internal val themeId: String get() = customTheme?.id ?: theme.stored
 }
@@ -53,10 +56,14 @@ class AppearanceSettings internal constructor(
 ) {
     constructor(context: Context) : this(SettingsFiles.settings(context), ::canRenderUiIcon)
 
-    val appearance: Flow<Appearance> = file.data.map(::appearanceOf).distinctUntilChanged()
+    val appearance: Flow<Appearance> = appearance(PORTRAIT)
+
+    fun appearance(orientation: ThemeLayoutOrientation): Flow<Appearance> =
+        file.data.map { appearanceOf(it, orientation) }.distinctUntilChanged()
 
     /** Reads the saved appearance before the activity draws its first frame. */
-    fun read(): Appearance = runBlocking { appearance.first() }
+    fun read(orientation: ThemeLayoutOrientation = PORTRAIT): Appearance =
+        runBlocking { appearance(orientation).first() }
 
     fun readTheme(): ThemeMode = read().theme
 
@@ -67,11 +74,15 @@ class AppearanceSettings internal constructor(
         }
     }
 
-    suspend fun setNowPlayingLayout(layout: NowPlayingLayout, themeId: String? = null) {
+    suspend fun setNowPlayingLayout(
+        layout: NowPlayingLayout,
+        themeId: String? = null,
+        orientation: ThemeLayoutOrientation = PORTRAIT,
+    ) {
         SettingsFiles.edit(file) { preferences ->
             val activeThemeId = panelThemeId(preferences)
             if (themeId == null || themeId == activeThemeId) {
-                preferences[themeLayoutKey(activeThemeId)] = layout.stored
+                preferences[themeLayoutKey(activeThemeId, orientation)] = layout.stored
             }
         }
     }
@@ -95,6 +106,7 @@ class AppearanceSettings internal constructor(
             canvases = UiCanvasSettings.layoutsOf(preferences).takeUnless(UiThemeCanvases::isEmpty),
             shapes = current.shapes.takeUnless(ThemeShapes::isStock),
             libraryRows = current.libraryRows.takeUnless { it.hidden.isEmpty() },
+            landscape = landscapePackage(preferences, current.themeId),
         )
     }
 
@@ -113,10 +125,11 @@ class AppearanceSettings internal constructor(
         canvases: UiThemeCanvases? = null,
         shapes: ThemeShapes? = null,
         libraryRows: LibraryRowOptions? = null,
+        landscape: ThemePackageLayout? = null,
     ): ThemeApplyResult = withContext(Dispatchers.IO) {
         if (!CustomThemesSettings.isValid(theme) || canvases?.isValid == false) return@withContext ThemeApplyResult.InvalidTheme
         val imported = ThemePackage(
-            theme.name, theme.base, theme.palette, layout, panel, player, miniPlayer, navigation, canvases, shapes, libraryRows,
+            theme.name, theme.base, theme.palette, layout, panel, player, miniPlayer, navigation, canvases, shapes, libraryRows, landscape,
         )
         update(ThemeApplyResult.WriteFailed) { preferences ->
             val previous = CustomThemesSettings.selectedTheme(preferences)?.id
@@ -131,6 +144,7 @@ class AppearanceSettings internal constructor(
     }
 
     private fun stageImportedTheme(candidate: MutablePreferences, theme: CustomTheme, imported: ThemePackage): Boolean {
+        if (imported.landscape?.canvases?.gestures?.isEmpty == false) return false
         val previous = appearanceOf(candidate)
         val canvases = imported.canvases ?: UiCanvasSettings.layoutsOf(candidate).copy(gestures = UiGestureProfile())
         if (!storeThemeWithLayout(
@@ -143,8 +157,10 @@ class AppearanceSettings internal constructor(
                 libraryRows = imported.libraryRows,
             )
         ) return false
+        imported.landscape?.let { storeLandscape(candidate, theme.id, it) }
         return ConfigurationThemes.isValid(candidate, theme.id, allowDormantLibraryGestures = true) &&
-            canvases.panels.values.asSequence().iconAssets().distinct().all(canRenderIcon)
+            (canvases.panels.values.asSequence() + imported.landscape?.canvases?.panels?.values.orEmpty().asSequence())
+                .iconAssets().distinct().all(canRenderIcon)
     }
 
     /** Saves a separate theme with the active source's effective layout. */
@@ -158,7 +174,7 @@ class AppearanceSettings internal constructor(
             return ThemeVariantSave.INVALID_THEME
         }
         return update(ThemeVariantSave.WRITE_FAILED) { preferences ->
-            val active = appearanceOf(preferences)
+            val active = appearanceOf(preferences, source.orientation)
             if (active.theme != source.theme || active.customTheme != source.customTheme ||
                 shapes.surface != source.shapes.surface && active.shapes.surface != source.shapes.surface ||
                 shapes.artwork != source.shapes.artwork && active.shapes.artwork != source.shapes.artwork
@@ -176,12 +192,54 @@ class AppearanceSettings internal constructor(
             val variantRows = LibraryRowOptions(
                 active.libraryRows.hidden - editedRoles + libraryRows.hidden.intersect(editedRoles.toSet()),
             )
+            val candidate = preferences.toMutablePreferences()
+            val portrait = appearanceOf(preferences, PORTRAIT)
+            val landscape = landscapePackage(preferences, active.themeId)
             val stored = storeThemeWithLayout(
-                preferences, theme, active.nowPlayingLayout, UiCanvasSettings.layoutsOf(preferences),
-                shapes = variantShapes, libraryRows = variantRows,
+                candidate, theme, portrait.nowPlayingLayout, UiCanvasSettings.layoutsOf(preferences, PORTRAIT),
+                shapes = if (source.orientation == PORTRAIT) variantShapes else portrait.shapes,
+                libraryRows = if (source.orientation == PORTRAIT) variantRows else portrait.libraryRows,
             )
-            if (stored) ThemeVariantSave.SAVED else ThemeVariantSave.INVALID_THEME
+            if (!stored) return@update ThemeVariantSave.INVALID_THEME
+            val sourceLandscape = appearanceOf(preferences, LANDSCAPE).nowPlayingLayout
+            val destinationLandscape = appearanceOf(candidate, LANDSCAPE).nowPlayingLayout
+            storeLandscape(candidate, theme.id, landscape.copy(
+                layout = landscape.layout ?: sourceLandscape.takeUnless { it == destinationLandscape },
+                shapes = if (source.orientation == LANDSCAPE) variantShapes else landscape.shapes,
+                libraryRows = if (source.orientation == LANDSCAPE) variantRows else landscape.libraryRows,
+            ))
+            if (!ConfigurationThemes.isValid(candidate, theme.id, allowDormantLibraryGestures = true)) {
+                return@update ThemeVariantSave.INVALID_THEME
+            }
+            preferences += candidate
+            ThemeVariantSave.SAVED
         }
+    }
+
+    private fun landscapePackage(preferences: Preferences, themeId: String): ThemePackageLayout {
+        val canvases = UiCanvasSettings.savedLayouts(preferences, themeId, LANDSCAPE)
+        return ThemePackageLayout(
+            layout = savedPresentation(preferences, themeId, LANDSCAPE),
+            panel = LibraryTabsSettings.savedPanel(preferences, themeId, LANDSCAPE),
+            player = nowPlayingPanels.savedPanel(preferences, themeId, LANDSCAPE),
+            miniPlayer = miniPlayerPanels.savedPanel(preferences, themeId, LANDSCAPE),
+            navigation = bottomNavigationLayouts.savedPanel(preferences, themeId, LANDSCAPE),
+            canvases = canvases.copy(gestures = UiGestureProfile()).takeUnless(UiThemeCanvases::isEmpty),
+            shapes = ThemeOptionsSettings.savedShapes(preferences, themeId, LANDSCAPE),
+            libraryRows = ThemeOptionsSettings.savedLibraryRows(preferences, themeId, LANDSCAPE),
+        )
+    }
+
+    private fun storeLandscape(preferences: MutablePreferences, themeId: String, layout: ThemePackageLayout) {
+        layout.layout?.let { preferences[themeLayoutKey(themeId, LANDSCAPE)] = it.stored }
+        LibraryTabsSettings.storePanel(preferences, themeId, layout.panel, LANDSCAPE)
+        nowPlayingPanels.storePanel(preferences, themeId, layout.player, LANDSCAPE)
+        miniPlayerPanels.storePanel(preferences, themeId, layout.miniPlayer, LANDSCAPE)
+        bottomNavigationLayouts.storePanel(preferences, themeId, layout.navigation, LANDSCAPE)
+        val panels = layout.canvases?.panels.orEmpty()
+        UiCanvasSettings.store(preferences, themeId, UiThemeCanvases(panels, UiCanvasSettings.sharedGestures(preferences, themeId)), LANDSCAPE)
+        ThemeOptionsSettings.storeShapes(preferences, themeId, layout.shapes, LANDSCAPE)
+        ThemeOptionsSettings.storeLibraryRows(preferences, themeId, layout.libraryRows, LANDSCAPE)
     }
 
     private fun storeThemeWithLayout(
@@ -234,26 +292,35 @@ class AppearanceSettings internal constructor(
         fun panelThemeId(preferences: Preferences): String = CustomThemesSettings.selectedTheme(preferences)?.id
             ?: builtInTheme(preferences).stored
 
-        fun themeLayoutKey(themeId: String) = stringPreferencesKey("now_playing_presentation_$themeId")
+        fun themeLayoutKey(themeId: String, orientation: ThemeLayoutOrientation = ThemeLayoutOrientation.PORTRAIT) =
+            stringPreferencesKey("now_playing_presentation_${orientation.storageId(themeId)}")
 
-        fun savedPresentation(preferences: Preferences, themeId: String): NowPlayingLayout? {
-            val stored = preferences[themeLayoutKey(themeId)]
+        fun savedPresentation(
+            preferences: Preferences,
+            themeId: String,
+            orientation: ThemeLayoutOrientation = PORTRAIT,
+        ): NowPlayingLayout? {
+            val stored = preferences[themeLayoutKey(themeId, orientation)]
             return NowPlayingLayout.entries.firstOrNull { it.stored == stored }
         }
 
-        private fun appearanceOf(preferences: Preferences): Appearance {
+        private fun appearanceOf(
+            preferences: Preferences,
+            orientation: ThemeLayoutOrientation = PORTRAIT,
+        ): Appearance {
             val custom = CustomThemesSettings.selectedTheme(preferences)
             val mode = custom?.base ?: builtInTheme(preferences)
             val themeId = custom?.id ?: mode.stored
-            val layout = savedPresentation(preferences, themeId)
+            val layout = savedPresentation(preferences, themeId, orientation)
                 ?: builtInThemeLayout(themeId)?.presentation ?: NowPlayingLayout.STANDARD
             return Appearance(
                 theme = mode,
                 nowPlayingLayout = layout,
                 customTheme = custom,
                 nowPlayingMoodBackground = preferences[MOOD_BACKGROUND] ?: true,
-                shapes = ThemeOptionsSettings.savedShapes(preferences, themeId) ?: ThemeShapes(),
-                libraryRows = ThemeOptionsSettings.savedLibraryRows(preferences, themeId) ?: LibraryRowOptions(),
+                shapes = ThemeOptionsSettings.savedShapes(preferences, themeId, orientation) ?: ThemeShapes(),
+                libraryRows = ThemeOptionsSettings.savedLibraryRows(preferences, themeId, orientation) ?: LibraryRowOptions(),
+                orientation = orientation,
             )
         }
     }

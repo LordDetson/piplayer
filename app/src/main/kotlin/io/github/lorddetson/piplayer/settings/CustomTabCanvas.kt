@@ -1,6 +1,7 @@
 package io.github.lorddetson.piplayer.settings
 
 import io.github.lorddetson.piplayer.library.customtabs.customTabIdForComponent
+import io.github.lorddetson.piplayer.settings.configuration.configurationGestureEnvironments
 import io.github.lorddetson.piplayer.settings.librarytabs.BuiltInLibraryTab
 import io.github.lorddetson.piplayer.settings.librarytabs.LibraryPanelLayout
 
@@ -22,6 +23,21 @@ internal fun UiThemeCanvases.referencedCustomTabIds(): Set<String> = buildSet {
 }
 
 internal data class TabCanvasProjection(val panel: LibraryPanelLayout, val canvases: UiThemeCanvases)
+
+/** Restores stock slots required by either orientation and keeps surviving shared assignments. */
+internal fun UiGestureProfile.retainTabProjection(projections: List<UiGestureProfile>): UiGestureProfile =
+    surfaces.entries.fold(this) { result, (surface, original) ->
+        val remaining = projections.map { it.surfaces[surface] ?: UiSurfaceGestures() }
+        val restored = remaining.flatMap { it.bindings }.filterNot(original.bindings::contains).distinctBy(UiGestureBinding::slot)
+        val restoredSlots = restored.mapTo(mutableSetOf(), UiGestureBinding::slot)
+        val bindings = original.bindings.filter { binding ->
+            binding.slot !in restoredSlots && remaining.all { binding in it.bindings }
+        } + restored
+        val unbound = original.unbound.filterTo(mutableSetOf()) { slot ->
+            slot !in restoredSlots && remaining.all { slot in it.unbound }
+        }
+        result.editSurface(surface, UiSurfaceGestures(bindings, unbound))
+    }
 
 /** Removes tabs and their dependent assignments together. Each surviving gesture keeps its original target. */
 internal fun UiThemeCanvases.withoutCustomTabs(
@@ -60,40 +76,21 @@ internal fun UiThemeCanvases.withoutCustomTabs(
     var profile = gestures
     for ((surface, current) in gestures.surfaces) {
         val removed = current.bindings.filter { binding ->
-            binding.slot.target.members.any(::removeComponent) || binding.action.targetId?.let(::removeComponent) == true
+            binding.slot.target.members.any(::removeComponent) || binding.action.targetId?.let(::removeComponent) == true ||
+                binding.timelines.any { it.target.members.any(::removeComponent) }
         }
-        var pruned = current.copy(
-            bindings = (current.bindings - removed.toSet()).map { binding ->
-                binding.copy(timelines = binding.timelines.filterNot { it.target.members.any(::removeComponent) })
-            },
+        val pruned = current.copy(
+            bindings = current.bindings - removed.toSet(),
             unbound = current.unbound.filterNot { it.target.members.any(::removeComponent) }.toSet(),
         )
-        val layout = layouts[surface]
-        val components = if (surface == UiSurface.LIBRARY) layout.availableComponents(library)
-            else pruned.slots.flatMapTo(mutableSetOf()) { it.target.members }
-        val lostActions = ArrayDeque(removed.map(UiGestureBinding::action).distinct())
-        val restoredSlots = mutableSetOf<UiGestureSlot>()
-        while (lostActions.isNotEmpty()) {
-            val action = lostActions.removeFirst()
-            val target = action.targetId?.takeUnless(::removeComponent) ?: continue
-            val defaultGesture = when (action.id) {
-                UiGestureActionId.STOCK_CLICK -> UiBuiltInGesture.TAP
-                UiGestureActionId.CONTEXT_MENU -> UiBuiltInGesture.LONG_PRESS
-                else -> continue
-            }
-            val slot = UiGestureSlot(UiGestureTarget.component(target), UiGesture.builtIn(defaultGesture))
-            if (!restoredSlots.add(slot)) continue
-            val defaultAction = UiGestureAction(action.id, targetId = target)
-            val stock = UiGestureBinding(slot, defaultAction)
-            val environment = UiGestureEnvironment(components + target, layout?.groups.orEmpty(), listOf(stock))
-            fun reachesStock(gestures: UiSurfaceGestures): Boolean =
-                profile.editSurface(surface, gestures).resolve(surface, environment).any { it.action == defaultAction }
-            if (reachesStock(pruned)) continue
-            pruned.bindings.firstOrNull { it.slot == slot }?.action?.let(lostActions::addLast)
-            pruned = pruned.restore(slot)
-            if (!reachesStock(pruned)) pruned = pruned.assign(stock)
-        }
         profile = profile.editSurface(surface, pruned)
+        if (removed.isEmpty()) continue
+        val environment = configurationGestureEnvironments(
+            UiThemeCanvases(layouts), library,
+            NowPlayingPanel.DEFAULT, MiniPlayerPanel(), BottomNavigationLayout(),
+            allowDormantLibraryGestures = false, surfaces = listOf(surface),
+        )?.get(surface)?.mounted ?: continue
+        profile = profile.restoreStockActions(surface, environment, removed.map(UiGestureBinding::action).distinct())
     }
     return TabCanvasProjection(library, copy(panels = layouts, gestures = profile))
 }

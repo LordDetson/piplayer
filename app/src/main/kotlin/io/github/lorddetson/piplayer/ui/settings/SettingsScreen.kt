@@ -36,6 +36,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -62,6 +63,7 @@ import io.github.lorddetson.piplayer.settings.HiddenFiles
 import io.github.lorddetson.piplayer.settings.NowPlayingLayout
 import io.github.lorddetson.piplayer.settings.ThemeMode
 import io.github.lorddetson.piplayer.tagging.write.TagCoverPreset
+import io.github.lorddetson.piplayer.ui.customization.currentThemeLayoutOrientation
 import io.github.lorddetson.piplayer.ui.diagnostics.ProblemReportDialog
 import io.github.lorddetson.piplayer.ui.theme.builtInColorScheme
 import io.github.lorddetson.piplayer.ui.theme.paletteContrast
@@ -83,7 +85,8 @@ fun SettingsScreen(
     viewModel: SettingsViewModel = viewModel(),
     onOpenDemo: (() -> Unit)? = null,
 ) {
-    val appearance by viewModel.appearanceChoice.collectAsStateWithLifecycle()
+    val orientation = currentThemeLayoutOrientation()
+    val appearance by key(orientation) { viewModel.appearanceChoice(orientation).collectAsStateWithLifecycle() }
     val hidden by viewModel.hiddenFiles.collectAsStateWithLifecycle()
     val legacyEncoding by viewModel.legacyEncoding.collectAsStateWithLifecycle()
     val identificationPrivacy by viewModel.identificationPrivacy.collectAsStateWithLifecycle()
@@ -185,12 +188,12 @@ fun SettingsScreen(
                 stringResource(R.string.theme_editor_title),
                 stringResource(R.string.theme_editor_summary),
                 Modifier.testTag("theme_editor_open"),
-                viewModel::openThemeEditor,
+                { viewModel.openThemeEditor(appearance) },
             )
             ThemeChoice(appearance.theme.takeIf { appearance.customTheme == null }, viewModel::setTheme)
             ChoiceSetting(
                 R.string.settings_now_playing_layout, appearance.nowPlayingLayout, NowPlayingLayout.entries,
-                NowPlayingLayout::label, { viewModel.setNowPlayingLayout(it, appearance.themeId) },
+                NowPlayingLayout::label, { viewModel.setNowPlayingLayout(it, appearance) },
             )
             SwitchRow(
                 stringResource(R.string.settings_now_playing_mood_background),
@@ -248,7 +251,7 @@ private fun <T> ChoiceSetting(
         onDismissRequest = { choosing = false },
         title = { Text(heading) },
         text = {
-            Column(Modifier.selectableGroup()) {
+            Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
                 for (choice in choices) {
                     val checked = choice == selected
                     Row(
@@ -369,7 +372,7 @@ private fun MinLengthChoice(seconds: Int, onChoose: (Int) -> Unit) {
         onDismissRequest = { choosing = false },
         title = { Text(stringResource(R.string.settings_min_length)) },
         text = {
-            Column(Modifier.selectableGroup()) {
+            Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
                 for (length in HiddenFiles.LENGTHS) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,

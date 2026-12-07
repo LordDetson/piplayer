@@ -27,10 +27,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -111,6 +113,7 @@ import io.github.lorddetson.piplayer.settings.ListName
 import io.github.lorddetson.piplayer.settings.ListOrder
 import io.github.lorddetson.piplayer.settings.ListSorts
 import io.github.lorddetson.piplayer.settings.UiSurface
+import io.github.lorddetson.piplayer.settings.ThemeLayoutOrientation
 import io.github.lorddetson.piplayer.settings.UiCanvasSettings
 import io.github.lorddetson.piplayer.settings.UiCanvasState
 import io.github.lorddetson.piplayer.settings.UiTabDirection
@@ -142,6 +145,7 @@ import io.github.lorddetson.piplayer.covers.CoverRequest
 import io.github.lorddetson.piplayer.ui.covers.CoverActions
 import io.github.lorddetson.piplayer.ui.covers.LibraryCover
 import io.github.lorddetson.piplayer.ui.customization.EditableUiPanel
+import io.github.lorddetson.piplayer.ui.customization.currentThemeLayoutOrientation
 import io.github.lorddetson.piplayer.ui.customization.StockUiSlot
 import io.github.lorddetson.piplayer.ui.customization.StockUiSlots
 import io.github.lorddetson.piplayer.ui.customization.LocalUiControlStyle
@@ -219,24 +223,28 @@ class LibraryHost(
 @Composable
 internal fun LibraryScreen(host: LibraryHost, chrome: LibraryWorkspaceChrome? = null, onOpenSettings: () -> Unit) {
     val app = LocalContext.current.applicationContext as Application
+    val orientation = currentThemeLayoutOrientation()
     val access = rememberAudioAccess()
     var tabName by rememberSaveable { mutableStateOf<String?>(null) }
+    var preferredTabAt by rememberSaveable { mutableStateOf(orientation) }
     val tabsSettings = remember(app) { LibraryTabsSettings(app) }
     val customSettings = remember(app) { CustomTabsSettings(app) }
-    val tabState by customSettings.state.collectAsStateWithLifecycle<CustomTabsState?>(initialValue = null)
+    val tabs = remember(customSettings, orientation) { customSettings.state(orientation) }
+    val tabState by key(orientation) { tabs.collectAsStateWithLifecycle<CustomTabsState?>(null) }
     val storedPanel = tabState?.panel
     val customTabs = remember(tabState?.tabs) { tabState?.tabs.orEmpty().associateBy { it.definition.id } }
     val requestedId = tabName ?: tabState?.selectedId?.takeIf(customTabs::containsKey) ?: LibraryTab.SONGS.id
     val themeId = storedPanel?.themeId
     val canvasSettings = remember(app) { UiCanvasSettings(app) }
-    val canvasSettingsState by canvasSettings.state.collectAsStateWithLifecycle<UiCanvasState?>(initialValue = null)
+    val canvases = remember(canvasSettings, orientation) { canvasSettings.state(orientation) }
+    val canvasSettingsState by key(orientation) { canvases.collectAsStateWithLifecycle<UiCanvasState?>(null) }
     val storedHeader = canvasSettingsState?.takeIf { it.themeId == themeId }?.layouts?.panels?.get(UiSurface.LIBRARY)
     val headerLabels = storedHeader?.labelDisplays.orEmpty()
     val headerStyles = storedHeader?.items.orEmpty().associate { it.id to it.style }
     val panel = storedPanel?.layout ?: LibraryPanelLayout()
     val tabLayout = panel.tabs
-    var appliedCanvasIds by remember(themeId) { mutableStateOf<List<String>?>(null) }
-    var canvasLoaded by remember(themeId) { mutableStateOf(false) }
+    var appliedCanvasIds by remember(themeId, orientation) { mutableStateOf<List<String>?>(null) }
+    var canvasLoaded by remember(themeId, orientation) { mutableStateOf(false) }
     val visibleCustomIds = tabLayout.visible.filter(customTabs::containsKey)
     fun appliedTabId(component: String): String? {
         val id = component.removePrefix("tab:")
@@ -259,21 +267,22 @@ internal fun LibraryScreen(host: LibraryHost, chrome: LibraryWorkspaceChrome? = 
     }
     val tab = builtInTabsById[activeId]
     val custom = customTabs[activeId]
-    var editingTabs by rememberSaveable(themeId) { mutableStateOf(false) }
-    var editorGestureRuntime by remember(themeId) { mutableStateOf<UiGestureRuntime?>(null) }
-    var customDialog by remember { mutableStateOf<CustomTabDialog?>(null) }
+    var editingTabsAt by rememberSaveable { mutableStateOf<ThemeLayoutOrientation?>(null) }
+    var editingTabsForTheme by rememberSaveable { mutableStateOf<String?>(null) }
+    var editorGestureRuntime by remember(themeId, orientation) { mutableStateOf<UiGestureRuntime?>(null) }
+    var customDialog by rememberCustomTabDialog()
     fun createCustomTab() {
-        editingTabs = false
-        customDialog = CustomTabDialog.Create
+        editingTabsAt = null
+        customDialog = CustomTabDialog.Create()
     }
     fun editCustomTab(record: CustomTabRecord) {
-        editingTabs = false
+        editingTabsAt = null
         customDialog = CustomTabDialog.Edit(record)
     }
     fun deleteCustomTab(record: CustomTabRecord) {
         // The store removes its selection with the definition. Keep the removed ID long enough to select a visible fallback.
         if (record.definition.id == activeId) tabName = activeId
-        editingTabs = false
+        editingTabsAt = null
         customDialog = CustomTabDialog.Delete(record)
     }
     val tabEditScope = rememberCoroutineScope()
@@ -302,6 +311,7 @@ internal fun LibraryScreen(host: LibraryHost, chrome: LibraryWorkspaceChrome? = 
             customSelection.clear()
         }
         tabName = id
+        preferredTabAt = orientation
         if (id in customTabs || tabState?.selectedId in customTabs) {
             tabEditScope.launch { customSettings.setSelected(id) }
         }
@@ -312,7 +322,8 @@ internal fun LibraryScreen(host: LibraryHost, chrome: LibraryWorkspaceChrome? = 
                 songs.endSelection()
                 folderSongs?.endSelection()
             }
-            selectTab(activeId)
+            // A fallback caused by rotation keeps the preferred tab for the other layout.
+            if (preferredTabAt == orientation) selectTab(activeId)
         }
     }
     val selecting = when (tab) {
@@ -426,13 +437,13 @@ internal fun LibraryScreen(host: LibraryHost, chrome: LibraryWorkspaceChrome? = 
     val visibleButtons = buttons.visible
     val hiddenButtons = buttons.order.filter(buttons.hidden::contains)
     val restoreButton: (String) -> Unit = { id ->
-        if (themeId != null) writeTabs { setButtonVisible(id, true, themeId) }
+        if (themeId != null) writeTabs { setButtonVisible(id, true, themeId, orientation) }
     }
     val toolbarButton: @Composable (LibraryButton, () -> Unit) -> Unit = { button, onClick ->
         LibraryToolbarButton(
             button, visibleButtons, hiddenButtons, themeId != null, onClick,
-            onMove = { target -> if (themeId != null) writeTabs { moveButton(button.id, target, themeId) } },
-            onHide = { if (themeId != null) writeTabs { setButtonVisible(button.id, false, themeId) } },
+            onMove = { target -> if (themeId != null) writeTabs { moveButton(button.id, target, themeId, orientation) } },
+            onHide = { if (themeId != null) writeTabs { setButtonVisible(button.id, false, themeId, orientation) } },
             onRestore = restoreButton,
         )
     }
@@ -516,8 +527,8 @@ internal fun LibraryScreen(host: LibraryHost, chrome: LibraryWorkspaceChrome? = 
             },
         )
     }
-    val tabStrip: @Composable (LibraryTabLayout, List<String>) -> Unit = { stripLayout, ids ->
-        val vertical = LocalUiControlStyle.current.tabDirection == UiTabDirection.VERTICAL
+    val tabStrip: @Composable (LibraryTabLayout, List<String>, Boolean) -> Unit = { stripLayout, ids, sidebar ->
+        val vertical = sidebar || LocalUiControlStyle.current.tabDirection == UiTabDirection.VERTICAL
         val floating = LocalStockUiSlots.current == null
         val stockSelectedIndex = ids.indexOf(activeId)
         val selectedOnStrip = stockSelectedIndex >= 0 && !isStockUiSlotMasked("tab:$activeId")
@@ -532,9 +543,9 @@ internal fun LibraryScreen(host: LibraryHost, chrome: LibraryWorkspaceChrome? = 
                             layout = stripLayout,
                             canCustomize = themeId != null,
                             onClick = { selectTab(id) },
-                            onMove = { target -> writeTabs { moveToTab(id, target, themeId) } },
-                            onHide = { writeTabs { setVisible(id, false, themeId) } },
-                            onRestore = { target -> writeTabs { setVisible(target, true, themeId) } },
+                            onMove = { target -> writeTabs { moveToTab(id, target, themeId, orientation) } },
+                            onHide = { writeTabs { setVisible(id, false, themeId, orientation) } },
+                            onRestore = { target -> writeTabs { setVisible(target, true, themeId, orientation) } },
                             vertical = vertical,
                             nameOf = { customTabs[it]?.definition?.name },
                             extraActions = { dismiss ->
@@ -543,7 +554,7 @@ internal fun LibraryScreen(host: LibraryHost, chrome: LibraryWorkspaceChrome? = 
                             onLabelDisplay = themeId?.let { theme ->
                                 { display ->
                                     tabEditScope.launch {
-                                        if (!canvasSettings.setLabelDisplay(theme, UiSurface.LIBRARY, "tab:$id", display)) {
+                                        if (!canvasSettings.setLabelDisplay(theme, UiSurface.LIBRARY, "tab:$id", display, orientation)) {
                                             host.snackbar.showSnackbar(tabSaveFailed)
                                         }
                                     }
@@ -554,7 +565,21 @@ internal fun LibraryScreen(host: LibraryHost, chrome: LibraryWorkspaceChrome? = 
                 }
             }
         }
-        Row(verticalAlignment = if (vertical) Alignment.Top else Alignment.CenterVertically) {
+        val actions: @Composable () -> Unit = {
+            if (hiddenButtons.isNotEmpty()) key(themeId) { RestoreLibraryButtons(hiddenButtons, restoreButton) }
+            val gestures = uiGestureRuntimeForStock("tab:songs")
+            IconButton(onClick = {
+                editorGestureRuntime = gestures
+                editingTabsAt = orientation
+                editingTabsForTheme = themeId
+            }, enabled = themeId != null) {
+                Icon(painterResource(R.drawable.ic_more_vert), stringResource(R.string.library_tabs_manage))
+            }
+        }
+        if (sidebar) Column(Modifier.fillMaxHeight().verticalScroll(rememberScrollState()).testTag(LibraryTags.TABS)) {
+            tabItems()
+            Row(Modifier.align(Alignment.End)) { actions() }
+        } else Row(verticalAlignment = if (vertical) Alignment.Top else Alignment.CenterVertically) {
             if (ids.isEmpty()) {
                 Box(Modifier.weight(1f))
             } else if (vertical) {
@@ -575,43 +600,40 @@ internal fun LibraryScreen(host: LibraryHost, chrome: LibraryWorkspaceChrome? = 
                     },
                 ) { tabItems() }
             }
-            if (hiddenButtons.isNotEmpty()) key(themeId) { RestoreLibraryButtons(hiddenButtons, restoreButton) }
-            val gestures = uiGestureRuntimeForStock("tab:songs")
-            IconButton(onClick = { editorGestureRuntime = gestures; editingTabs = true }, enabled = themeId != null) {
-                Icon(painterResource(R.drawable.ic_more_vert), stringResource(R.string.library_tabs_manage))
-            }
+            actions()
         }
     }
-    val strip: @Composable () -> Unit = {
+    val strip: @Composable (Boolean) -> Unit = { sidebar ->
         val floating = LocalStockUiSlots.current == null
         val stripLayout = if (floating && !reachableTabs.isNullOrEmpty()) {
             LibraryTabLayout.fromStored(reachableTabs, tabLayout.order.toSet() - reachableTabs.toSet(), tabLayout.order)
         } else tabLayout
-        tabStrip(stripLayout, stripLayout.visible)
+        tabStrip(stripLayout, stripLayout.visible, sidebar)
     }
-    if (editingTabs && themeId != null) {
+    if (editingTabsAt == orientation && editingTabsForTheme == themeId && themeId != null) {
         LibraryTabEditor(
             layout = tabLayout,
             settings = tabsSettings,
+            orientation = orientation,
             scope = tabEditScope,
-            onDismiss = { editingTabs = false },
+            onDismiss = { editingTabsAt = null },
             onSaveFailed = { host.snackbar.showSnackbar(tabSaveFailed) },
             canChangeVisibility = { id, visible -> visible || editorGestureRuntime?.hide?.invoke("tab:$id") != false },
             customTabs = customTabs,
             onCreate = ::createCustomTab,
-            onOpen = { id -> selectTab(id); editingTabs = false },
+            onOpen = { id -> selectTab(id); editingTabsAt = null },
             onEdit = ::editCustomTab,
             onDelete = ::deleteCustomTab,
         )
     }
-    val header: @Composable (StockUiSlots?) -> Unit = { owner ->
+    val header: @Composable (StockUiSlots?, Dp?, (@Composable (Modifier) -> Unit)?) -> Unit = { owner, sidebarHeight, sidebarContent ->
         val outerHidden = owner?.masked.orEmpty()
         EditableUiPanel(
             surface = UiSurface.LIBRARY,
             themeId = themeId,
             components = canvasComponents,
             initialRows = canvasRows,
-            height = 184.dp,
+            height = sidebarHeight ?: 184.dp,
             modifier = Modifier.fillMaxWidth().windowInsetsPadding(TopAppBarDefaults.windowInsets).testTag(LibraryTags.TABS),
             onSaveFailed = { host.snackbar.showSnackbar(tabSaveFailed) },
             hiddenByParent = canvasComponents.map { it.id }.filterTo(mutableSetOf()) {
@@ -647,13 +669,18 @@ internal fun LibraryScreen(host: LibraryHost, chrome: LibraryWorkspaceChrome? = 
             optionalAbsoluteStockIds = LibraryTab.ids.mapTo(mutableSetOf()) { "tab:$it" },
             absoluteFooter = { placed ->
                 if ("workspace:tabs" !in outerHidden) {
-                    tabStrip(tabLayout, tabLayout.absoluteFooterTabs(placed.mapNotNull(::appliedTabId)))
+                    tabStrip(tabLayout, tabLayout.absoluteFooterTabs(placed.mapNotNull(::appliedTabId)), false)
                 }
             },
         ) {
             Column {
                 StockUiSlot("workspace:toolbar", owner = owner, content = toolbar)
-                StockUiSlot("workspace:tabs", owner = owner, content = strip)
+                if (sidebarContent == null) {
+                    StockUiSlot("workspace:tabs", owner = owner) { strip(false) }
+                } else Row(Modifier.fillMaxSize()) {
+                    StockUiSlot("workspace:tabs", Modifier.width(176.dp).fillMaxHeight(), owner) { strip(true) }
+                    sidebarContent(Modifier.weight(1f).fillMaxHeight())
+                }
             }
         }
         val sortInLayout = (appliedCanvasIds?.contains("library:${LibraryButton.SORT.id}")
@@ -667,7 +694,8 @@ internal fun LibraryScreen(host: LibraryHost, chrome: LibraryWorkspaceChrome? = 
             onSaveFailed = { host.snackbar.showSnackbar(tabSaveFailed) },
             chrome = chrome,
             toolbar = toolbar,
-            tabs = strip,
+            tabs = { strip(false) },
+            allowSidebar = storedHeader?.let { it.hiddenStock != null } ?: true,
             header = header,
         ) { modifier ->
             // The empty states of the tabs (docs/library.md §14.1).

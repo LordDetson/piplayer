@@ -21,14 +21,14 @@ class ConfigurationEqualizerTest {
     private val key = stringPreferencesKey("playback_equalizer")
 
     @Test
-    fun `version seven exports and applies all equalizer fields as a single preview item and can undo`() = runBlocking<Unit> {
+    fun `version seven imports all equalizer fields as a single preview item and can undo`() = runBlocking<Unit> {
         val before = file.data.first()
         val preview = ready(document(7))
         assertThat(preview.changes.map { it.path }).containsExactly("playback.equalizer")
         assertThat(file.data.first()).isEqualTo(before)
         val applied = store.apply(preview) as ConfigurationWriteResult.Applied
         val exported = Json.parseToJsonElement(store.export().decodeToString()).jsonObject
-        assertThat(exported.getValue("version").toString()).isEqualTo("7")
+        assertThat(exported.getValue("version").toString()).isEqualTo("8")
         val expected = Json.parseToJsonElement(EQ)
         assertThat(exported.getValue("playback").jsonObject.getValue("equalizer")).isEqualTo(expected)
         assertThat(store.undo(applied.undo)).isInstanceOf(ConfigurationWriteResult.Restored::class.java)
@@ -36,15 +36,39 @@ class ConfigurationEqualizerTest {
     }
 
     @Test
-    fun `versions one through six and an omitted version seven field preserve equalizer settings`() = runBlocking<Unit> {
+    fun `omitting the equalizer preserves its active settings in every supported version`() = runBlocking<Unit> {
         store.apply(ready(document(7)))
         val configured = file.data.first()[key]
         assertThat(configured).isNotNull()
-        for (version in 1..7) {
+        for (version in 1..8) {
             val value = """{"version":$version,"library":{"showRecordings":${version % 2 == 0}}}"""
             store.apply(ready(value))
             assertThat(file.data.first()[key]).isEqualTo(configured)
         }
+    }
+
+    @Test
+    fun `landscape and equalizer round trip together in a full configuration`() = runBlocking<Unit> {
+        val document = """{
+            "version":8,
+            "appearance":{"builtInOverrides":{"system":{"landscape":{"presentation":"expanded"}}}},
+            "playback":{"equalizer":$EQ}
+        }"""
+        val before = file.data.first()
+        val applied = store.apply(ready(document)) as ConfigurationWriteResult.Applied
+        val configured = file.data.first()
+        val exported = store.export()
+        val json = Json.parseToJsonElement(exported.decodeToString()).jsonObject
+        assertThat(json.getValue("version").toString()).isEqualTo("8")
+        assertThat(json.getValue("appearance").jsonObject.getValue("builtInOverrides").jsonObject
+            .getValue("system").jsonObject.getValue("landscape"))
+            .isEqualTo(Json.parseToJsonElement("""{"presentation":"expanded"}"""))
+        assertThat(json.getValue("playback").jsonObject.getValue("equalizer")).isEqualTo(Json.parseToJsonElement(EQ))
+        assertThat(store.undo(applied.undo)).isInstanceOf(ConfigurationWriteResult.Restored::class.java)
+        assertThat(file.data.first()).isEqualTo(before)
+        assertThat(store.apply(ready(exported.decodeToString()))).isInstanceOf(ConfigurationWriteResult.Applied::class.java)
+        assertThat(file.data.first()[key]).isEqualTo(configured[key])
+        assertThat(store.export().decodeToString()).isEqualTo(exported.decodeToString())
     }
 
     @Test

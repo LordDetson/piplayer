@@ -58,7 +58,7 @@ current delay, including when importing versions 1 through 5. An explicit zero r
 the value even when it is zero. Per-track and per-output-class offsets stay with local data. Now Playing adds
 the three offsets for both highlighting and seeking to a line.
 
-Configuration version 7 adds the active `playback.equalizer` snapshot. Full exports use version 7 and include
+Configuration version 7 adds the active `playback.equalizer` snapshot. Full exports include
 all six keys, even when the equalizer is off: `enabled`, `bassDb`, `trebleDb`, `preampDb`, `limiterEnabled`,
 and `curve`. The curve has a stable `type` with its matching field:
 
@@ -86,7 +86,7 @@ The following file sets the minimum track duration to zero.
 The configuration covers preferences. Music, playlists, playback state, permissions and online service consents
 are managed separately. System and bundled theme fonts are portable. A custom font file remains on the device
 that imported it. Import preserves a local font when the theme's font is omitted and uses the system font for a
-new theme without a font setting. The separate single-theme package supports versions 1 through 11.
+new theme without a font setting. The separate single-theme package supports versions 1 through 12.
 
 The complete configuration document can be up to 4 MiB. Settings checks this limit before opening the file picker
 for export.
@@ -126,6 +126,27 @@ Search shows matching paths as a list and clearing it returns to the tree at the
 
 Configuration version 3 adds `library.foldersMode` with `levels` and `tree` values. An omitted field keeps the
 target's mode. PiPlayer still reads versions 1 and 2. Expanded branches are screen state and stay out of exports.
+
+### Layouts by orientation
+
+Each theme offers separate portrait and landscape layouts for the library workspace and its header, Now Playing,
+the mini player and bottom navigation. The orientation visible when an edit starts owns that draft. Rotation
+suspends it, and returning to its orientation brings it back. Done saves the draft to that same orientation.
+The theme palette and font, library tab definitions and gesture assignments are shared across both orientations.
+
+The adaptive landscape layout places the library tabs beside the list and the Now Playing artwork beside the
+controls when the available area fits both. Compact windows keep controls reachable by scrolling. Each theme uses
+its own landscape defaults until the user saves changes there. A protected gesture retains its stock action when
+an older theme's replacement is only available in its portrait layout and the landscape surface is adaptive.
+
+Full configuration exports use version 8. The `landscape` member of a theme layout accepts `presentation`,
+`library`, `player`, `miniPlayer`, `navigation`, `canvases`, `shapes` and `libraryRows`. A patch that omits
+`landscape` keeps the target's landscape overrides. An explicit `null` resets them. Earlier configuration files
+apply their layout fields to portrait and keep the target's landscape settings.
+
+Standalone theme packages use version 12. Their `landscape` object carries the saved landscape overrides using
+the standalone layout fields, including `layout` and `panel`. An empty object represents the adaptive defaults.
+A single-layout package from an earlier version imports its authored layout as portrait.
 
 ## Rendering model
 

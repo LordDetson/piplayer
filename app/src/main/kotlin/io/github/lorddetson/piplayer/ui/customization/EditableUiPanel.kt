@@ -114,14 +114,6 @@ internal val LocalUiGestureEditEntry = staticCompositionLocalOf<((String) -> Uni
 internal val LocalUiGestureHideGuard = staticCompositionLocalOf<((String) -> Boolean)?> { null }
 internal val LocalLibraryWorkspaceEntry = staticCompositionLocalOf<((String) -> Unit)?> { null }
 
-private data class EditSession(
-    val initial: UiCanvasLayout,
-    val draft: UiCanvasLayout,
-    val anchored: Boolean,
-    val previousOverrides: UiCanvasLayout?,
-    val reset: Boolean = false,
-)
-
 @Composable
 internal fun EditableUiPanel(
     surface: UiSurface,
@@ -146,37 +138,41 @@ internal fun EditableUiPanel(
 ) {
     val application = LocalContext.current.applicationContext
     val settings = remember(application) { UiCanvasSettings(application) }
-    val record by settings.state.collectAsStateWithLifecycle<UiCanvasState?>(initialValue = null)
+    val orientation = currentThemeLayoutOrientation()
+    val records = remember(settings, orientation) { settings.state(orientation) }
+    val record by key(orientation) { records.collectAsStateWithLifecycle<UiCanvasState?>(initialValue = null) }
     val scope = rememberCoroutineScope()
+    val retained = LocalUiEditorDrafts.current
+    val editor = remember(retained, themeId, surface, orientation) {
+        if (retained != null && themeId != null) retained.draft(themeId, surface, orientation) else UiEditorDraft()
+    }
+    val saveScope = retained?.scope ?: scope
     val active = record?.takeIf { it.themeId == themeId }
     val persisted = active?.layouts?.panels?.get(surface)
-    val storedProfile = active?.layouts?.gestures ?: UiGestureProfile()
-    var savedProfile by remember(themeId, surface) { mutableStateOf<UiGestureProfile?>(null) }
-    val profile = savedProfile ?: storedProfile
-    LaunchedEffect(storedProfile, savedProfile) { if (savedProfile == storedProfile) savedProfile = null }
+    val profile = active?.layouts?.gestures ?: UiGestureProfile()
     val catalog = (components + LocalUiCatalog.current).distinctBy(UiCanvasComponent::id).associateBy(UiCanvasComponent::id)
     val stockIds = initialRows.flatten().distinct()
-    val geometry = remember(themeId, surface) { StockUiGeometry() }
-    var session by remember(themeId, surface) { mutableStateOf<EditSession?>(null) }
-    var selected by remember(themeId, surface) { mutableStateOf<String?>(null) }
-    var saving by remember(themeId, surface) { mutableStateOf(false) }
-    var inspecting by remember(themeId, surface) { mutableStateOf(false) }
-    var picked by remember(themeId, surface) { mutableStateOf<Set<String>?>(null) }
-    var gestureBase by remember(themeId, surface) { mutableStateOf<UiCanvasLayout?>(null) }
-    var blocked by remember(themeId, surface) { mutableStateOf(false) }
-    var gestureEditor by remember(themeId, surface) { mutableStateOf<String?>(null) }
-    var gestureDraft by remember(themeId, surface) { mutableStateOf<UiGestureProfile?>(null) }
-    var rejectedGeometry by remember(themeId, surface) { mutableStateOf<String?>(null) }
+    val geometry = remember(themeId, surface, orientation) { StockUiGeometry() }
+    var session by editor.session
+    var selected by editor.selected
+    var saving by editor.saving
+    var inspector by editor.inspector
+    var picked by editor.picked
+    var gestureEditor by editor.gestureEditor
+    var gestureDraft by editor.gestureDraft
+    var gestureBase by remember(editor) { mutableStateOf<UiCanvasLayout?>(null) }
+    var blocked by remember(editor) { mutableStateOf(false) }
+    var rejectedGeometry by remember(editor) { mutableStateOf<String?>(null) }
     val owner = LocalUiGestureRuntime.current?.owner ?: remember { UiGestureContactOwner() }
     val registry = LocalUiGesturePanelRegistry.current ?: remember { UiGesturePanelRegistry() }
     val appliedCallback by rememberUpdatedState(onAppliedIds)
-    LaunchedEffect(themeId, active != null, persisted, stockIds) {
+    LaunchedEffect(themeId, orientation, active != null, persisted, stockIds) {
         if (active != null) appliedCallback(persisted?.let { saved ->
             val changed = saved.items.map(UiCanvasItem::id)
             saved.hiddenStock?.let { hidden -> (stockIds.filterNot(hidden::contains) + changed).distinct() } ?: changed
         })
     }
-    BackHandler(session != null) { if (!saving) { session = null; inspecting = false; gestureEditor = null } }
+    BackHandler(active != null && session != null) { if (!saving) editor.clear() }
 
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         if (maxWidth <= 0.dp || height <= 0.dp) {
@@ -196,21 +192,26 @@ internal fun EditableUiPanel(
                     hiddenStock = null,
                 )
             } else persisted ?: defaultCanvas(initialRows, catalog, canvasWidth, height)
-            session = EditSession(initial, initial, anchored, previous)
+            session = EditSession(initial, initial, anchored, previous, persisted, profile)
             selected = id.takeIf { sought -> initial.items.any { it.id == sought } }
             picked = null
             gestureBase = null
             gestureDraft = null
+            gestureEditor = null
+            inspector = null
             blocked = false
+        }
+        fun openGestureEditor(id: String) {
+            gestureEditor = UiGestureEditorDraft(id, gestureDraft ?: profile)
         }
         val enterGestures: ((String) -> Unit)? = start?.let { begin ->
             { id ->
                 if (session == null) begin(id)
-                gestureEditor = id
+                openGestureEditor(id)
             }
         }
         val currentGestureEntry by rememberUpdatedState(enterGestures)
-        val runtime = remember(themeId, surface, owner) {
+        val runtime = remember(themeId, surface, orientation, owner) {
             UiGestureRuntime(surface, owner, { currentGestureEntry?.invoke(it) }, scope)
         }
         DisposableEffect(registry, runtime) {
@@ -220,7 +221,7 @@ internal fun EditableUiPanel(
                 if (registry.panels[surface] === runtime) registry.panels.remove(surface)
             }
         }
-        val draft = session
+        val draft = session.takeIf { active != null }
         val requestedLayout = draft?.draft ?: persisted
         val desiredProfile = gestureDraft.takeIf { draft != null } ?: profile
         val declaredContexts = components.filter(UiCanvasComponent::stockContext).map {
@@ -254,7 +255,13 @@ internal fun EditableUiPanel(
             )
         }
         val requestedEnvironment = environment(requestedLayout, editing = draft != null)
-        val invalidRequested = profile.validate(surface, requestedEnvironment) as? UiGestureProblem.MissingActions
+        val adaptiveStock = active?.adaptiveStockFallback(surface) == true
+        fun displayProfile(source: UiGestureProfile, environment: UiGestureEnvironment): UiGestureProfile =
+            if (adaptiveStock && draft == null) {
+                source.withAdaptiveStockFallback(surface, environment)
+            } else source.withCompleteAssignments(surface, environment)
+        val invalidRequested = displayProfile(profile, requestedEnvironment).validate(surface, requestedEnvironment)
+            as? UiGestureProblem.MissingActions
         // Keep malformed imports editable while showing the component whose stock gesture they displaced.
         val projectStock = draft == null && persisted != null && invalidRequested != null &&
             requestedEnvironment.stock.any { binding ->
@@ -264,7 +271,7 @@ internal fun EditableUiPanel(
         val layout = requestedLayout.takeUnless { projectStock }
         val gestureEnvironment = if (projectStock) environment(null) else requestedEnvironment
         val effectiveProfile = if (projectStock) profile.copy(surfaces = profile.surfaces - surface)
-            else desiredProfile.safeForDisplay(surface, gestureEnvironment)
+            else displayProfile(desiredProfile, gestureEnvironment).safeForDisplay(surface, gestureEnvironment)
         val workspaceEntry = if (surface == UiSurface.LIBRARY_WORKSPACE) start else LocalLibraryWorkspaceEntry.current
         val inheritedLabels = LocalUiLabelDisplays.current
         val labels = if (surface == UiSurface.LIBRARY) {
@@ -314,7 +321,7 @@ internal fun EditableUiPanel(
                                         val visible = environment.copy(components = environment.components.filterTo(mutableSetOf()) {
                                             workspaceSlotFor(it) !in hidden
                                         })
-                                        child.userProfile.prune(child.surface, visible)
+                                        visible.components != environment.components && child.userProfile.prune(child.surface, visible)
                                             .validate(child.surface, visible, previous = child.userProfile) != null
                                     }
                             }
@@ -323,7 +330,6 @@ internal fun EditableUiPanel(
                             rejectedGeometry = validateFor
                             return@let it
                         }
-                        if (remaining != desiredProfile) gestureDraft = remaining
                     }
                     if (updated == it.draft) it else it.copy(draft = updated, reset = false)
                 }
@@ -432,33 +438,45 @@ internal fun EditableUiPanel(
                             mutate(id) { it.hide(id) }
                             if (session?.draft?.items?.none { it.id == id } == true) selected = null
                         },
-                        onInspect = { inspecting = true },
-                        onGestures = { selected?.let { gestureEditor = it } },
+                        onInspect = {
+                            selectedItem?.let { item ->
+                                val labelDisplay = labels[item.id] ?: item.style.labelDisplay
+                                inspector = UiComponentInspectorDraft(item.copy(style = item.style.copy(labelDisplay = labelDisplay)))
+                            }
+                        },
+                        onGestures = { selected?.let(::openGestureEditor) },
                         onReset = {
                             val initial = if (anchored) geometry.snapshot(stockIds) else defaultCanvas(initialRows, catalog, canvasWidth, height)
-                            session = EditSession(initial, initial, anchored, previousOverrides = null, reset = true)
+                            session = draft.copy(initial = initial, draft = initial, previousOverrides = null, reset = true)
                             selected = null
                         },
-                        onCancel = { session = null; inspecting = false; gestureEditor = null },
+                        onCancel = editor::clear,
                         onDone = {
                             val changedLayout = draft.draft != draft.initial || draft.reset
-                            if (!changedLayout && desiredProfile == profile) session = null
-                            else if (themeId != null && !saving) scope.launch {
-                                val changes = if (!changedLayout) persisted else (if (anchored) stockChanges else draft.draft)
+                            val changedGestures = gestureDraft != null && desiredProfile != draft.storedProfile
+                            if (!changedLayout && !changedGestures) editor.clear()
+                            else if (themeId != null && !saving) {
+                                val changes = if (!changedLayout) draft.storedLayout else (if (anchored) stockChanges else draft.draft)
                                     .takeUnless { draft.reset }
                                 val candidate = environment(changes)
-                                val pending = desiredProfile.prune(surface, candidate)
-                                if (pending.validate(surface, candidate, previous = profile) != null) {
+                                val available = if (adaptiveStock && !changedGestures) {
+                                    // The settings transaction checks whether the proposed layout still allows this fallback.
+                                    desiredProfile.withAdaptiveStockFallback(surface, candidate)
+                                } else desiredProfile.withCompleteAssignments(surface, candidate)
+                                val projected = available.prune(surface, candidate)
+                                if (projected.validate(surface, candidate, previous = profile) != null) {
                                     rejectedGeometry = selected ?: stockIds.firstOrNull()
                                 } else {
                                     saving = true
-                                    val saved = if (pending.isEmpty && profile.isEmpty) settings.save(themeId, surface, changes)
-                                    else settings.saveGestures(themeId, surface, changes, pending, candidate, expected = profile)
-                                    if (saved) {
-                                        savedProfile = pending
-                                        session = null
-                                    } else onSaveFailed()
-                                    saving = false
+                                    saveScope.launch {
+                                        val expectedLayout = UiCanvasSettings.ExpectedLayout(draft.storedLayout)
+                                        val saved = if (changedGestures) settings.saveGestures(
+                                            themeId, surface, changes, desiredProfile, candidate,
+                                            expected = draft.storedProfile, orientation = orientation, expectedLayout = expectedLayout,
+                                        ) else settings.save(themeId, surface, changes, orientation, expectedLayout)
+                                        saving = false
+                                        if (saved) editor.clear() else scope.launch { onSaveFailed() }
+                                    }
                                 }
                             }
                         },
@@ -482,8 +500,8 @@ internal fun EditableUiPanel(
                     ) { Text(stringResource(R.string.ui_gestures)) }
                 }
             }
-            gestureEditor?.let { id ->
-                UiGestureEditor(id, surface, catalog, gestureEnvironment, desiredProfile, profile, runtime,
+            gestureEditor?.takeIf { draft != null }?.let { gestures ->
+                UiGestureEditor(gestures, surface, catalog, gestureEnvironment, profile, runtime,
                     onApply = { gestureDraft = it; gestureEditor = null }, onDismiss = { gestureEditor = null })
             }
             rejectedGeometry?.let { id ->
@@ -501,12 +519,12 @@ internal fun EditableUiPanel(
                     },
                 )
             }
-            if (inspecting && draft != null && selectedItem != null && selectedComponent != null) {
+            val properties = inspector
+            if (properties != null && draft != null && selectedItem != null && selectedItem.id == properties.itemId && selectedComponent != null) {
                 key(selectedItem.id) {
-                    val labelDisplay = labels[selectedItem.id] ?: selectedItem.style.labelDisplay
                     UiComponentInspector(
-                        selectedItem.copy(style = selectedItem.style.copy(labelDisplay = labelDisplay)), selectedComponent,
-                        onDismiss = { inspecting = false },
+                        properties, selectedComponent, retainedScope = retained?.scope,
+                        onDismiss = { inspector = null },
                         onUpdate = { padding, style ->
                             mutate {
                                 val update = it.withPadding(selectedItem.id, padding)
@@ -516,7 +534,7 @@ internal fun EditableUiPanel(
                                     )
                                 } else update.withStyle(selectedItem.id, style)
                             }
-                            inspecting = false
+                            inspector = null
                         },
                     )
                 }

@@ -42,6 +42,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.lorddetson.piplayer.R
 import io.github.lorddetson.piplayer.library.customtabs.CustomTabRecord
+import io.github.lorddetson.piplayer.settings.ThemeLayoutOrientation
 import io.github.lorddetson.piplayer.settings.librarytabs.BuiltInLibraryTab
 import io.github.lorddetson.piplayer.settings.librarytabs.LibraryTabLayout
 import io.github.lorddetson.piplayer.settings.librarytabs.LibraryTabWrite
@@ -68,6 +69,7 @@ internal val BuiltInLibraryTab.labelResource: Int
 internal fun LibraryTabEditor(
     layout: LibraryTabLayout,
     settings: LibraryTabsSettings,
+    orientation: ThemeLayoutOrientation,
     scope: CoroutineScope,
     onDismiss: () -> Unit,
     onSaveFailed: suspend () -> Unit,
@@ -94,7 +96,7 @@ internal fun LibraryTabEditor(
     }
     fun move(id: String, place: Int) {
         scope.launch {
-            if (settings.move(id, place) != LibraryTabWrite.STORED) {
+            if (settings.move(id, place, orientation) != LibraryTabWrite.STORED) {
                 shown = latestLayout.order
                 onSaveFailed()
             }
@@ -159,7 +161,7 @@ internal fun LibraryTabEditor(
                                         onCheckedChange = { show ->
                                             if (!canChangeVisibility(id, show)) onDismiss()
                                             else scope.launch {
-                                                if (settings.setVisible(id, show) != LibraryTabWrite.STORED) onSaveFailed()
+                                                if (settings.setVisible(id, show, orientation = orientation) != LibraryTabWrite.STORED) onSaveFailed()
                                             }
                                         },
                                         modifier = Modifier.semantics { contentDescription = switchLabel },

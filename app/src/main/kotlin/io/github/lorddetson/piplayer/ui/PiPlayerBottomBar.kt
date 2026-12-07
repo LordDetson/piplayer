@@ -47,6 +47,7 @@ import io.github.lorddetson.piplayer.settings.PlayerPanelState
 import io.github.lorddetson.piplayer.settings.UiSurface
 import io.github.lorddetson.piplayer.settings.bottomNavigationLayouts
 import io.github.lorddetson.piplayer.ui.customization.EditableUiPanel
+import io.github.lorddetson.piplayer.ui.customization.currentThemeLayoutOrientation
 import io.github.lorddetson.piplayer.ui.customization.PanelItemKind
 import io.github.lorddetson.piplayer.ui.customization.PanelItemMenu
 import io.github.lorddetson.piplayer.ui.customization.PanelMenuPage
@@ -76,7 +77,9 @@ object BottomBarTags {
 internal fun PiPlayerBottomBar(current: NavKey?, onSelect: (NavKey) -> Unit, snackbar: SnackbarHostState) {
     val app = LocalContext.current.applicationContext
     val settings = remember(app) { bottomNavigationLayouts.forContext(app) }
-    val state by settings.state.collectAsStateWithLifecycle<PlayerPanelState<BottomNavigationLayout>?>(initialValue = null)
+    val orientation = currentThemeLayoutOrientation()
+    val panels = remember(settings, orientation) { settings.state(orientation) }
+    val state by key(orientation) { panels.collectAsStateWithLifecycle<PlayerPanelState<BottomNavigationLayout>?>(null) }
     val theme = state?.themeId
     val layout = state?.panel ?: BottomNavigationLayout()
     val scope = rememberCoroutineScope()
@@ -84,7 +87,7 @@ internal fun PiPlayerBottomBar(current: NavKey?, onSelect: (NavKey) -> Unit, sna
 
     fun edit(change: (BottomNavigationLayout) -> BottomNavigationLayout) {
         if (theme != null) scope.launch {
-            if (!settings.edit(theme, change)) snackbar.showSnackbar(failure)
+            if (!settings.edit(theme, orientation, change)) snackbar.showSnackbar(failure)
         }
     }
     fun restore(id: String) = edit { it.copy(hidden = it.hidden - BottomDestination.byId.getValue(id)) }

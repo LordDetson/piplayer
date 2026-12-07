@@ -1,5 +1,6 @@
 package io.github.lorddetson.piplayer.ui.customization
 
+import android.content.res.Configuration
 import android.os.SystemClock
 import android.view.ViewConfiguration
 import androidx.compose.foundation.layout.Box
@@ -16,14 +17,22 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.TouchInjectionScope
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
@@ -31,6 +40,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeUp
@@ -41,6 +51,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.lorddetson.piplayer.R
 import io.github.lorddetson.piplayer.TestFiles
 import io.github.lorddetson.piplayer.settings.ThemeMode
+import io.github.lorddetson.piplayer.settings.ThemeLayoutOrientation
 import io.github.lorddetson.piplayer.settings.AppearanceSettings
 import io.github.lorddetson.piplayer.settings.UI_CANVAS_UNITS
 import io.github.lorddetson.piplayer.settings.UiCanvasSettings
@@ -76,8 +87,8 @@ class EditableUiPanelGestureTest {
     fun groupScalesTogetherAndSavesAlignmentAndPlacementWithTheTheme() =
         withStockPlayerTheme(TestFiles.targetContext, "ui_canvas_") {
             val surface = UiSurface.MINI_PLAYER
-            val first = "fixture:first"
-            val second = "fixture:second"
+            val first = "mini:cover"
+            val second = "mini:track_info"
             val entry = "fixture_group_entry"
             compose.setContent {
                 Box(Modifier.width(280.dp)) {
@@ -135,8 +146,8 @@ class EditableUiPanelGestureTest {
             val context = TestFiles.targetContext
             val settings = UiCanvasSettings(context)
             val appearance = AppearanceSettings(context)
-            val first = "fixture:first"
-            val second = "fixture:second"
+            val first = "mini:play_pause"
+            val second = "mini:cover"
             var clicks = 0
             lateinit var liveRuntime: UiGestureRuntime
             val stockClick: () -> Unit = { clicks++ }
@@ -227,8 +238,8 @@ class EditableUiPanelGestureTest {
     @Test
     fun coldPanelRejectsRemovingTheLastReplacementForAHiddenStockMenu() =
         withStockPlayerTheme(TestFiles.targetContext, "ui_canvas_") {
-            val first = "fixture:hidden"
-            val second = "fixture:available"
+            val first = "mini:play_pause"
+            val second = "mini:cover"
             val surface = UiSurface.MINI_PLAYER
             val original = stockGesture(first, UiBuiltInGesture.LONG_PRESS,
                 UiGestureAction(UiGestureActionId.CONTEXT_MENU, targetId = first))
@@ -268,7 +279,7 @@ class EditableUiPanelGestureTest {
     @Test
     fun coldPanelSuppressesAnUnboundStockTapAndDispatchesItsReplacement() =
         withStockPlayerTheme(TestFiles.targetContext, "ui_canvas_") {
-            val id = "fixture:cold_tap"
+            val id = "mini:play_pause"
             val surface = UiSurface.MINI_PLAYER
             val action = UiGestureAction(UiGestureActionId.STOCK_CLICK, targetId = id)
             val tap = stockGesture(id, UiBuiltInGesture.TAP, action)
@@ -314,7 +325,7 @@ class EditableUiPanelGestureTest {
     fun physicalDoubleTapTakesPrecedenceAndALoneTapStillRunsTheStockClick() =
         withStockPlayerTheme(TestFiles.targetContext, "ui_canvas_") {
             val surface = UiSurface.MINI_PLAYER
-            val id = "fixture:double_tap"
+            val id = "mini:play_pause"
             val stockTap = stockGesture(id, UiBuiltInGesture.TAP,
                 UiGestureAction(UiGestureActionId.STOCK_CLICK, targetId = id))
             val doubleTap = stockGesture(id, UiBuiltInGesture.DOUBLE_TAP, UiGestureAction(UiGestureActionId.NEXT_TRACK))
@@ -418,7 +429,7 @@ class EditableUiPanelGestureTest {
     @Test
     fun scrubbingAGroupTimelineAndAnotherTargetUsesTheSameProgress() =
         withStockPlayerTheme(TestFiles.targetContext, "ui_canvas_") {
-            val ids = listOf("fixture:first", "fixture:second", "fixture:third")
+            val ids = listOf("mini:cover", "mini:play_pause", "mini:progress")
             compose.setContent {
                 Box(Modifier.width(320.dp)) {
                     EditableUiPanel(
@@ -468,7 +479,7 @@ class EditableUiPanelGestureTest {
     @Test
     fun anExplicitTapTimelineAnimatesAlongsideOneImmediateStockAction() =
         withStockPlayerTheme(TestFiles.targetContext, "ui_canvas_") {
-            val id = "fixture:tap"
+            val id = "mini:play_pause"
             var clicks = 0
             val stockClick: () -> Unit = { clicks++ }
             compose.setContent {
@@ -507,6 +518,154 @@ class EditableUiPanelGestureTest {
             }
         }
 
+    @Test
+    fun rotatingSuspendsAnUnappliedGestureAssignmentAndSharesItOnlyAfterSaving() =
+        withRotatingPanelEditor("ui_edit_gestures") { rotate ->
+            choose("gesture_pattern", "gesture_pattern_swipe_down")
+            choose("gesture_action", "gesture_action_play_pause")
+            val settings = UiCanvasSettings(TestFiles.targetContext)
+
+            rotate(Configuration.ORIENTATION_LANDSCAPE)
+            compose.onNodeWithTag("gesture_editor").assertDoesNotExist()
+            compose.onNodeWithTag("ui_edit_done").assertDoesNotExist()
+            assertThat(runBlocking { settings.state.first().layouts.gestures.isEmpty }).isTrue()
+
+            rotate(Configuration.ORIENTATION_PORTRAIT)
+            compose.onNodeWithTag("gesture_action")
+                .assertTextEquals(TestFiles.targetContext.getString(R.string.player_element_play_pause))
+            compose.onNodeWithTag("gesture_apply").performClick()
+            assertThat(runBlocking { settings.state.first().layouts.gestures.isEmpty }).isTrue()
+            compose.onNodeWithTag("ui_edit_done").performClick()
+            compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("ui_edit_done")).fetchSemanticsNodes().isEmpty() }
+
+            val portrait = runBlocking { settings.state.first().layouts.gestures }
+            val landscape = runBlocking { settings.state(ThemeLayoutOrientation.LANDSCAPE).first().layouts.gestures }
+            val binding = portrait.surfaces.getValue(UiSurface.MINI_PLAYER).bindings.single()
+            assertThat(binding.slot.gesture.builtIn).isEqualTo(UiBuiltInGesture.SWIPE_DOWN)
+            assertThat(binding.action.id).isEqualTo(UiGestureActionId.PLAY_PAUSE)
+            assertThat(landscape).isEqualTo(portrait)
+        }
+
+    @Test
+    fun rotatingSuspendsAnUnappliedKeyframeAtItsSelectedPosition() =
+        withRotatingPanelEditor("ui_edit_gestures") { rotate ->
+            choose("gesture_pattern", "gesture_pattern_swipe_down")
+            choose("gesture_action", "gesture_action_play_pause")
+            compose.onNodeWithTag("gesture_keyframes").performScrollTo().performClick()
+            compose.onNodeWithTag("gesture_keyframe_time").performScrollTo()
+                .performSemanticsAction(SemanticsActions.SetProgress) { it(0.5f) }
+            compose.onNodeWithTag("gesture_add_keyframe").performScrollTo().performClick()
+
+            rotate(Configuration.ORIENTATION_LANDSCAPE)
+            compose.onNodeWithTag("gesture_apply_keyframes").assertDoesNotExist()
+            rotate(Configuration.ORIENTATION_PORTRAIT)
+            compose.onNodeWithTag("gesture_delete_keyframe").performScrollTo().assertIsEnabled()
+            compose.onNodeWithTag("gesture_apply_keyframes").performClick()
+            saveGestures()
+
+            val stored = runBlocking { UiCanvasSettings(TestFiles.targetContext).state.first().layouts.gestures }
+            val timeline = stored.surfaces.getValue(UiSurface.MINI_PLAYER).bindings.single().timelines.single()
+            assertThat(timeline.keyframes.map { it.progress }).containsExactly(0f, 0.5f, 1f)
+        }
+
+    @Test
+    fun rotatingSuspendsARecordedStrokeAndItsNameBeforeApplying() =
+        withRotatingPanelEditor("ui_edit_gestures") { rotate ->
+            compose.onNodeWithTag("gesture_record").performScrollTo().performClick()
+            compose.onNodeWithTag("gesture_name").performTextInput("Corner")
+            compose.onNodeWithTag("gesture_record_pad").performTouchInput { drawCorner() }
+            compose.onNodeWithTag("gesture_save_recording").assertIsEnabled()
+
+            rotate(Configuration.ORIENTATION_LANDSCAPE)
+            compose.onNodeWithTag("gesture_save_recording").assertDoesNotExist()
+            rotate(Configuration.ORIENTATION_PORTRAIT)
+            val name = compose.onNodeWithTag("gesture_name").fetchSemanticsNode().config[SemanticsProperties.EditableText]
+            assertThat(name.text).isEqualTo("Corner")
+            compose.onNodeWithTag("gesture_save_recording").assertIsEnabled().performClick()
+            choose("gesture_action", "gesture_action_play_pause")
+            saveGestures()
+
+            val stored = runBlocking { UiCanvasSettings(TestFiles.targetContext).state.first().layouts.gestures }
+            val preset = stored.presets.single()
+            assertThat(preset.name).isEqualTo("Corner")
+            assertThat(stored.surfaces.getValue(UiSurface.MINI_PLAYER).bindings.single().slot.gesture.presetId)
+                .isEqualTo(preset.id)
+        }
+
+    @Test
+    fun rotatingSuspendsUnappliedComponentPropertiesAndSavesThemOnlyInTheirOrientation() =
+        withRotatingPanelEditor("ui_edit_inspect") { rotate ->
+            val context = TestFiles.targetContext
+            val settings = UiCanvasSettings(context)
+            val padding = compose.onNode(hasSetTextAction() and hasText(context.getString(R.string.ui_edit_padding_start)))
+            val color = compose.onNode(hasSetTextAction() and hasText(context.getString(R.string.ui_edit_foreground)))
+            val apply = compose.onNodeWithTag("ui_edit_apply_properties")
+            padding.performScrollTo().performTextReplacement("8")
+            color.performScrollTo().performTextReplacement("#23")
+            apply.assertIsNotEnabled()
+
+            rotate(Configuration.ORIENTATION_LANDSCAPE)
+            apply.assertDoesNotExist()
+            compose.onNodeWithTag("ui_edit_done").assertDoesNotExist()
+            rotate(Configuration.ORIENTATION_PORTRAIT)
+
+            assertThat(padding.fetchSemanticsNode().config[SemanticsProperties.EditableText].text).isEqualTo("8")
+            assertThat(color.fetchSemanticsNode().config[SemanticsProperties.EditableText].text).isEqualTo("#23")
+            apply.assertIsNotEnabled()
+            color.performScrollTo().performTextReplacement("#234567")
+            apply.performClick()
+            assertThat(runBlocking { settings.state.first().layouts.panels }).isEmpty()
+            compose.onNodeWithTag("ui_edit_done").performClick()
+            compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("ui_edit_done")).fetchSemanticsNodes().isEmpty() }
+
+            val portrait = runBlocking { settings.state.first().layouts.panels }
+            val landscape = runBlocking { settings.state(ThemeLayoutOrientation.LANDSCAPE).first().layouts.panels }
+            val item = portrait.getValue(UiSurface.MINI_PLAYER).items.single()
+            assertThat(item.padding.start).isEqualTo(8)
+            assertThat(item.style.foreground).isEqualTo(0x234567)
+            assertThat(landscape).isEmpty()
+        }
+
+    private fun withRotatingPanelEditor(openEditor: String, test: ((Int) -> Unit) -> Unit) =
+        withStockPlayerTheme(TestFiles.targetContext, "ui_canvas_", "mini_player_panel_") {
+            val requestedOrientation = mutableIntStateOf(Configuration.ORIENTATION_PORTRAIT)
+            val loadedOrientation = AtomicInteger()
+            val drafts = UiEditorDrafts()
+            val component = "mini:play_pause"
+            val entry = "fixture_rotating_entry"
+            compose.setContent {
+                val config = Configuration(LocalConfiguration.current).apply { orientation = requestedOrientation.intValue }
+                CompositionLocalProvider(LocalConfiguration provides config, LocalUiEditorDrafts provides drafts) {
+                    // Recreate the panel as an Activity rotation would, retaining its ViewModel.
+                    key(config.orientation) {
+                        Box(Modifier.width(320.dp)) {
+                            EditableUiPanel(
+                                UiSurface.MINI_PLAYER, ThemeMode.SYSTEM.stored,
+                                listOf(UiCanvasComponent(component, R.string.player_play) { Text("Play") }),
+                                initialRows = listOf(listOf(component)), height = 184.dp,
+                            ) {
+                                Row {
+                                    StockUiSlot(component, Modifier.size(64.dp, 80.dp)) { Text("Play") }
+                                    val open = LocalUiEditEntry.current
+                                    if (open != null) {
+                                        SideEffect { loadedOrientation.set(config.orientation) }
+                                        Button(onClick = { open(component) }, modifier = Modifier.testTag(entry)) { Text("Edit") }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag(entry)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag(entry).performClick()
+            compose.onNodeWithTag(openEditor).performClick()
+            test { requested ->
+                compose.runOnIdle { requestedOrientation.intValue = requested }
+                compose.waitUntil(5_000) { loadedOrientation.get() == requested }
+            }
+        }
+
     private fun choose(anchor: String, option: String) {
         compose.onNodeWithTag(anchor).performScrollTo().performClick()
         compose.onNodeWithTag(option).performScrollTo().performClick()
@@ -534,7 +693,7 @@ class EditableUiPanelGestureTest {
     fun draggingAndResizingSaveTheGeometryAndKeepTheLiveActionSilentUntilDone() =
         withStockPlayerTheme(TestFiles.targetContext, "ui_canvas_") {
             val surface = UiSurface.MINI_PLAYER
-            val componentId = "fixture:play"
+            val componentId = "mini:play_pause"
             val entryTag = "fixture_start_editing"
             val actionTag = "fixture_live_action"
             var actions = 0
@@ -563,8 +722,8 @@ class EditableUiPanelGestureTest {
             compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag(entryTag)).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag(entryTag).performClick()
             compose.onNodeWithTag("ui_editor_ring_handle").assertExists()
-            compose.onNodeWithTag("ui_resize_fixture:play:top_left").assertExists()
-            compose.onNodeWithTag("ui_resize_fixture:play:left").assertExists()
+            compose.onNodeWithTag("ui_resize_$componentId:top_left").assertExists()
+            compose.onNodeWithTag("ui_resize_$componentId:left").assertExists()
             val component = compose.onNodeWithTag("ui_component_$componentId")
             val initial = component.fetchSemanticsNode().boundsInRoot
             val frame = compose.onNodeWithTag("ui_canvas").fetchSemanticsNode().boundsInRoot

@@ -34,6 +34,7 @@ import io.github.lorddetson.piplayer.settings.SurfaceShapePreset
 import io.github.lorddetson.piplayer.settings.TagWritingOptions
 import io.github.lorddetson.piplayer.settings.TagWritingSettings
 import io.github.lorddetson.piplayer.settings.ThemeMode
+import io.github.lorddetson.piplayer.settings.ThemeLayoutOrientation
 import io.github.lorddetson.piplayer.settings.ThemeApplyResult
 import io.github.lorddetson.piplayer.settings.ThemeApplyUndo
 import io.github.lorddetson.piplayer.settings.ThemeFontFileImport
@@ -120,16 +121,22 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { tagWriting.setCover(preset) }
     }
 
-    val appearanceChoice: StateFlow<Appearance> =
-        appearance.appearance.stateIn(viewModelScope, SharingStarted.Eagerly, appearance.read())
+    private val appearanceChoices = ThemeLayoutOrientation.entries.associateWith { orientation ->
+        lazy {
+            appearance.appearance(orientation).stateIn(viewModelScope, SharingStarted.Eagerly, appearance.read(orientation))
+        }
+    }
+
+    internal fun appearanceChoice(orientation: ThemeLayoutOrientation): StateFlow<Appearance> =
+        appearanceChoices.getValue(orientation).value
 
     private val themeFontFiles = ThemeFontFiles(application)
     private val themeEditor = MutableStateFlow<ThemeEditorDraft?>(null)
     private var themeFontRead: Job? = null
     internal val themeEditorDraft: StateFlow<ThemeEditorDraft?> = themeEditor
 
-    internal fun openThemeEditor() {
-        if (themeEditor.value == null) themeEditor.value = ThemeEditorDraft(appearanceChoice.value)
+    internal fun openThemeEditor(source: Appearance) {
+        if (themeEditor.value == null) themeEditor.value = ThemeEditorDraft(source)
     }
 
     internal fun dismissThemeEditor() {
@@ -347,6 +354,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 canvases = theme.canvases,
                 shapes = theme.shapes,
                 libraryRows = theme.libraryRows,
+                landscape = theme.landscape,
             )) {
                 is ThemeApplyResult.Applied -> {
                     lastThemeImport.value = result.undo
@@ -554,8 +562,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { appearance.setTheme(mode) }
     }
 
-    fun setNowPlayingLayout(layout: NowPlayingLayout, themeId: String) {
-        viewModelScope.launch { appearance.setNowPlayingLayout(layout, themeId) }
+    internal fun setNowPlayingLayout(layout: NowPlayingLayout, source: Appearance) {
+        viewModelScope.launch { appearance.setNowPlayingLayout(layout, source.themeId, source.orientation) }
     }
 
     fun setNowPlayingMoodBackground(enabled: Boolean) {

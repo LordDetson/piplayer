@@ -142,6 +142,48 @@ internal data class UiGestureProfile(
         surfaces = if (gestures.isEmpty) surfaces - surface else surfaces + (surface to gestures),
     )
 
+    /** A shared assignment is active only if its trigger and every animation target are reachable together. */
+    fun withCompleteAssignments(surface: UiSurface, environment: UiGestureEnvironment): UiGestureProfile {
+        val current = surfaces[surface] ?: return this
+        val active = current.bindings.filter { binding ->
+            environment.reaches(binding.slot.target) && binding.timelines.all { environment.reaches(it.target) }
+        }
+        return if (active == current.bindings) this else editSurface(surface, current.copy(bindings = active))
+    }
+
+    /** Keeps authored assignments intact while exposing missing stock actions in an adaptive layout. */
+    fun withAdaptiveStockFallback(surface: UiSurface, environment: UiGestureEnvironment): UiGestureProfile {
+        val active = withCompleteAssignments(surface, environment)
+        val missing = active.validate(surface, environment, previous = this) as? UiGestureProblem.MissingActions
+        return active.restoreStockActions(surface, environment, missing?.actions.orEmpty())
+    }
+
+    /** Restores reachable defaults for lost actions without counting a partial animation as a replacement. */
+    fun restoreStockActions(
+        surface: UiSurface,
+        environment: UiGestureEnvironment,
+        lostActions: Collection<UiGestureAction>,
+    ): UiGestureProfile {
+        val pending = ArrayDeque(lostActions)
+        val reachable = environment.stock.filter { environment.reaches(it.slot.target) }
+        val restoredSlots = mutableSetOf<UiGestureSlot>()
+        var profile = this
+        fun retains(action: UiGestureAction): Boolean =
+            profile.withCompleteAssignments(surface, environment).resolve(surface, environment).any { it.action == action }
+
+        while (pending.isNotEmpty()) {
+            val action = pending.removeFirst()
+            val stock = reachable.firstOrNull { it.action == action } ?: continue
+            if (!restoredSlots.add(stock.slot) || retains(action)) continue
+            val assignments = profile.surfaces[surface] ?: UiSurfaceGestures()
+            assignments.bindings.firstOrNull { it.slot == stock.slot }?.action?.let(pending::addLast)
+            val restored = assignments.restore(stock.slot)
+            profile = profile.editSurface(surface, restored)
+            if (!retains(action)) profile = profile.editSurface(surface, restored.assign(stock))
+        }
+        return profile
+    }
+
     /** Every assignment that can win on at least one reachable component. */
     fun resolve(surface: UiSurface, environment: UiGestureEnvironment): List<UiGestureBinding> {
         val candidates = candidates(surface, environment)

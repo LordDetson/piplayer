@@ -23,6 +23,7 @@ import io.github.lorddetson.piplayer.ui.customization.PanelItemKind
 import io.github.lorddetson.piplayer.ui.customization.PanelItemMenu
 import io.github.lorddetson.piplayer.ui.customization.PanelMenuPage
 import io.github.lorddetson.piplayer.ui.customization.PanelRestoreButton
+import io.github.lorddetson.piplayer.ui.customization.currentThemeLayoutOrientation
 import io.github.lorddetson.piplayer.ui.customization.StockUiSlot
 import kotlinx.coroutines.launch
 
@@ -58,11 +59,13 @@ internal fun rememberNowPlayingCustomization(
 ): NowPlayingCustomization {
     val app = LocalContext.current.applicationContext
     val settings = remember(app) { nowPlayingPanels.forContext(app) }
-    val state by settings.state.collectAsStateWithLifecycle<PlayerPanelState<NowPlayingPanel>?>(initialValue = null)
+    val orientation = currentThemeLayoutOrientation()
+    val panels = remember(settings, orientation) { settings.state(orientation) }
+    val state by key(orientation) { panels.collectAsStateWithLifecycle<PlayerPanelState<NowPlayingPanel>?>(null) }
     val scope = rememberCoroutineScope()
     val theme = state?.themeId
     return NowPlayingCustomization(theme, state?.panel ?: NowPlayingPanel.DEFAULT, available, showSecondary, { change ->
-        if (theme != null) scope.launch { if (!settings.edit(theme, change)) onSaveFailed() }
+        if (theme != null) scope.launch { if (!settings.edit(theme, orientation, change)) onSaveFailed() }
     }, revealSecondary)
 }
 

@@ -66,6 +66,7 @@ import io.github.lorddetson.piplayer.settings.PlayerPanelState
 import io.github.lorddetson.piplayer.settings.UiSurface
 import io.github.lorddetson.piplayer.settings.miniPlayerPanels
 import io.github.lorddetson.piplayer.ui.customization.EditableUiPanel
+import io.github.lorddetson.piplayer.ui.customization.currentThemeLayoutOrientation
 import io.github.lorddetson.piplayer.ui.customization.PanelItemKind
 import io.github.lorddetson.piplayer.ui.customization.PanelItemMenu
 import io.github.lorddetson.piplayer.ui.customization.PanelMenuPage
@@ -102,14 +103,16 @@ fun MiniPlayer(
     val unknownArtist = stringResource(R.string.songs_unknown_artist)
     val app = LocalContext.current.applicationContext
     val settings = remember(app) { miniPlayerPanels.forContext(app) }
-    val state by settings.state.collectAsStateWithLifecycle<PlayerPanelState<MiniPlayerPanel>?>(initialValue = null)
+    val orientation = currentThemeLayoutOrientation()
+    val panels = remember(settings, orientation) { settings.state(orientation) }
+    val state by key(orientation) { panels.collectAsStateWithLifecycle<PlayerPanelState<MiniPlayerPanel>?>(null) }
     val theme = state?.themeId
     val panel = state?.panel ?: MiniPlayerPanel()
     val scope = rememberCoroutineScope()
     val saveFailed = stringResource(R.string.mini_player_panel_save_failed)
     fun edit(change: (MiniPlayerPanel) -> MiniPlayerPanel) {
         if (theme != null) scope.launch {
-            if (!settings.edit(theme, change)) snackbar?.showSnackbar(saveFailed)
+            if (!settings.edit(theme, orientation, change)) snackbar?.showSnackbar(saveFailed)
         }
     }
     fun restore(id: String) = edit { it.copy(hidden = it.hidden - MiniPlayerElement.byId.getValue(id)) }

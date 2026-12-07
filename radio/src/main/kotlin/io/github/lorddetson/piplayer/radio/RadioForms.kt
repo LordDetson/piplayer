@@ -4,8 +4,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -13,6 +15,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -26,21 +29,41 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 
+internal class RadioSearchDraft(
+    name: MutableState<String>,
+    country: MutableState<String>,
+    language: MutableState<String>,
+    genre: MutableState<String>,
+    showFilters: MutableState<Boolean>,
+    invalidCountry: MutableState<Boolean>,
+) {
+    var name by name
+    var country by country
+    var language by language
+    var genre by genre
+    var showFilters by showFilters
+    var invalidCountry by invalidCountry
+}
+
 @Composable
-internal fun RadioSearchForm(searching: Boolean, onSearch: (RadioStationQuery) -> Unit) {
-    var name by rememberSaveable { mutableStateOf("") }
-    var country by rememberSaveable { mutableStateOf("") }
-    var language by rememberSaveable { mutableStateOf("") }
-    var genre by rememberSaveable { mutableStateOf("") }
-    var showFilters by rememberSaveable { mutableStateOf(false) }
-    var invalidCountry by rememberSaveable { mutableStateOf(false) }
+internal fun rememberRadioSearchDraft() = RadioSearchDraft(
+    name = rememberSaveable { mutableStateOf("") },
+    country = rememberSaveable { mutableStateOf("") },
+    language = rememberSaveable { mutableStateOf("") },
+    genre = rememberSaveable { mutableStateOf("") },
+    showFilters = rememberSaveable { mutableStateOf(false) },
+    invalidCountry = rememberSaveable { mutableStateOf(false) },
+)
+
+@Composable
+internal fun RadioSearchForm(draft: RadioSearchDraft, searching: Boolean, onSearch: (RadioStationQuery) -> Unit) {
     val focus = LocalFocusManager.current
     fun search() {
         if (searching) return
-        val query = RadioSearchInput(name, country, language, genre).query()
-        invalidCountry = query == null
+        val query = RadioSearchInput(draft.name, draft.country, draft.language, draft.genre).query()
+        draft.invalidCountry = query == null
         if (query == null) {
-            showFilters = true
+            draft.showFilters = true
         } else {
             focus.clearFocus()
             onSearch(query)
@@ -50,42 +73,44 @@ internal fun RadioSearchForm(searching: Boolean, onSearch: (RadioStationQuery) -
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(R.string.radio_directory_hint), style = MaterialTheme.typography.bodyMedium)
         OutlinedTextField(
-            value = name,
-            onValueChange = { name = it.take(120) },
+            value = draft.name,
+            onValueChange = { draft.name = it.take(120) },
             label = { Text(stringResource(R.string.radio_name)) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { search() }),
             modifier = Modifier.fillMaxWidth().testTag("radio-query-name"),
         )
-        TextButton(onClick = { showFilters = !showFilters }, modifier = Modifier.testTag("radio-filters")) {
-            Text(stringResource(if (showFilters) R.string.radio_hide_filters else R.string.radio_filters))
+        TextButton(onClick = { draft.showFilters = !draft.showFilters }, modifier = Modifier.testTag("radio-filters")) {
+            Text(stringResource(if (draft.showFilters) R.string.radio_hide_filters else R.string.radio_filters))
         }
-        if (showFilters) {
+        if (draft.showFilters) {
             OutlinedTextField(
-                value = country,
+                value = draft.country,
                 onValueChange = {
-                    country = it.take(8)
-                    invalidCountry = false
+                    draft.country = it.take(8)
+                    draft.invalidCountry = false
                 },
                 label = { Text(stringResource(R.string.radio_country)) },
-                isError = invalidCountry,
-                supportingText = { Text(stringResource(if (invalidCountry) R.string.radio_invalid_country else R.string.radio_country_hint)) },
+                isError = draft.invalidCountry,
+                supportingText = {
+                    Text(stringResource(if (draft.invalidCountry) R.string.radio_invalid_country else R.string.radio_country_hint))
+                },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, imeAction = ImeAction.Next),
                 modifier = Modifier.fillMaxWidth().testTag("radio-query-country"),
             )
             OutlinedTextField(
-                value = language,
-                onValueChange = { language = it.take(60) },
+                value = draft.language,
+                onValueChange = { draft.language = it.take(60) },
                 label = { Text(stringResource(R.string.radio_language)) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                 modifier = Modifier.fillMaxWidth().testTag("radio-query-language"),
             )
             OutlinedTextField(
-                value = genre,
-                onValueChange = { genre = it.take(60) },
+                value = draft.genre,
+                onValueChange = { draft.genre = it.take(60) },
                 label = { Text(stringResource(R.string.radio_genre)) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -112,7 +137,10 @@ internal fun RadioAddStationDialog(
         onDismissRequest = { if (!writing) onDismiss() },
         title = { Text(stringResource(R.string.radio_add)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 OutlinedTextField(
                     value = url,
                     onValueChange = { url = it.take(4096) },

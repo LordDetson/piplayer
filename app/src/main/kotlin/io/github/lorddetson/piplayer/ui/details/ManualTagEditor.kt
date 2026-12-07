@@ -58,6 +58,7 @@ import io.github.lorddetson.piplayer.tagging.write.ManualTagPlan
 import io.github.lorddetson.piplayer.tagging.write.TagChange
 import io.github.lorddetson.piplayer.tagging.write.TagDiff
 import io.github.lorddetson.piplayer.tagging.write.TagFileFormat
+import io.github.lorddetson.piplayer.tagging.write.TagWriteTarget
 import io.github.lorddetson.piplayer.tagging.write.WriteBackResult
 import io.github.lorddetson.piplayer.tagging.write.manualPiPlayerEdit
 import io.github.lorddetson.piplayer.ui.identification.ReviewDecisions
@@ -288,6 +289,8 @@ internal fun ManualTagEditorScreen(fileId: Long, onBack: () -> Unit) {
     val model = viewModel(viewModelStoreOwner = owner, key = "manual-tag-editor-$fileId") {
         ManualTagEditorModel(fileId, app.batchTagWriter, ReviewDecisions.of(app))
     }
+    // The route owns the draft. The activity still owns file writes and permission requests.
+    val draftModel = viewModel(key = "manual-tag-draft-$fileId") { ManualTagDraftModel() }
     val state by model.state.collectAsStateWithLifecycle()
     LaunchedEffect(model) { model.refreshIfIdle() }
     val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
@@ -315,7 +318,7 @@ internal fun ManualTagEditorScreen(fileId: Long, onBack: () -> Unit) {
                 TextButton(onClick = model::undoSavedEdit, enabled = !shown.busy) { Text(stringResource(R.string.review_undo)) }
             }
             shown.plan?.let { plan ->
-                val draft = remember(plan.target, plan.properties, shown.savedEdit) { ManualTagDraft() }
+                val draft = remember(plan, shown.savedEdit) { draftModel.draftFor(plan, shown.savedEdit) }
                 if (shown.preview == null) {
                     plan.legacyDisplay?.let { legacy ->
                         LegacyEncodingChoice(
@@ -363,6 +366,23 @@ private val mainFields = listOf(
     ManualField("LYRICS", R.string.manual_tag_lyrics),
 )
 private val keepExisting = setOf("GENRE", "COMMENT")
+
+private class ManualTagDraftModel : ViewModel() {
+    private data class Source(
+        val target: TagWriteTarget,
+        val properties: Map<String, List<String>>,
+        val savedProperties: Map<String, List<String>>,
+        val savedEdit: Long?,
+    )
+
+    private var current: Pair<Source, ManualTagDraft>? = null
+
+    fun draftFor(plan: ManualTagPlan, savedEdit: Long?): ManualTagDraft {
+        val source = Source(plan.target, plan.properties, plan.savedProperties, savedEdit)
+        // Keep the draft in memory: a lyrics edit can be too large for saved instance state.
+        return current?.takeIf { it.first == source }?.second ?: ManualTagDraft().also { current = source to it }
+    }
+}
 
 internal class ManualTagDraft {
     val edits = mutableStateMapOf<String, String>()

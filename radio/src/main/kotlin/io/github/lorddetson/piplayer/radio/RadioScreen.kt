@@ -43,6 +43,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.lorddetson.piplayer.R as AppR
 import java.io.IOException
 import java.util.UUID
@@ -52,7 +53,7 @@ import okhttp3.HttpUrl
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun RadioScreen(
-    directory: RadioBrowserClient,
+    directory: RadioDirectoryViewModel,
     saved: SavedRadioStations,
     playStation: suspend (name: String, url: String) -> Boolean,
     onBack: () -> Unit,
@@ -62,16 +63,17 @@ internal fun RadioScreen(
     val snackbar = remember { SnackbarHostState() }
     val tabState = rememberSaveableStateHolder()
     var section by rememberSaveable { mutableStateOf(RadioSection.DIRECTORY) }
-    var results by remember { mutableStateOf<RadioCatalogResults?>(null) }
-    var failedQuery by remember { mutableStateOf<RadioStationQuery?>(null) }
-    var searching by remember { mutableStateOf(false) }
+    // The search item can leave composition when the user scrolls past it.
+    val searchDraft = rememberRadioSearchDraft()
+    val catalog by directory.state.collectAsStateWithLifecycle()
+    val searching = catalog.searching
     var playingRequest by remember { mutableStateOf(false) }
     var savedStations by remember { mutableStateOf<List<SavedRadioStation>?>(null) }
     var savedReadFailed by remember { mutableStateOf(false) }
     var readAttempt by remember { mutableIntStateOf(0) }
     var writing by remember { mutableStateOf(false) }
     var addStation by rememberSaveable { mutableStateOf(false) }
-    var addError by remember { mutableStateOf<SavedStationWrite?>(null) }
+    var addError by rememberSaveable { mutableStateOf<SavedStationWrite?>(null) }
     var removeStation by remember { mutableStateOf<SavedRadioStation?>(null) }
 
     LaunchedEffect(saved, readAttempt) {
@@ -80,23 +82,6 @@ internal fun RadioScreen(
             saved.stations.collect { savedStations = it }
         } catch (_: IOException) {
             savedReadFailed = true
-        }
-    }
-
-    fun requestPage(query: RadioStationQuery, newSearch: Boolean = false) {
-        if (searching) return
-        if (newSearch) results = RadioCatalogResults(query)
-        searching = true
-        failedQuery = null
-        scope.launch {
-            try {
-                val page = directory.search(query)
-                results = results?.append(page)
-            } catch (_: IOException) {
-                failedQuery = query
-            } finally {
-                searching = false
-            }
         }
     }
 
@@ -166,17 +151,17 @@ internal fun RadioScreen(
                 }
             }
             tabState.SaveableStateProvider(section.name) {
-                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 8.dp)) {
+                LazyColumn(Modifier.fillMaxSize().testTag("radio-station-list"), contentPadding = PaddingValues(vertical = 8.dp)) {
                     if (section == RadioSection.DIRECTORY) {
-                        item { RadioSearchForm(searching) { requestPage(it, newSearch = true) } }
+                        item { RadioSearchForm(searchDraft, searching, onSearch = directory::submit) }
                         if (searching) item {
                             LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
                         }
-                        val failure = failedQuery
+                        val failure = catalog.failedQuery
                         if (failure != null) item {
-                            RadioNotice(R.string.radio_search_error, R.string.radio_retry) { requestPage(failure) }
+                            RadioNotice(R.string.radio_search_error, R.string.radio_retry, directory::retry)
                         }
-                        val page = results
+                        val page = catalog.results
                         if (page != null) {
                             if (page.stations.isEmpty() && !searching && failure == null) item {
                                 RadioNotice(R.string.radio_no_results)
@@ -194,9 +179,8 @@ internal fun RadioScreen(
                                     onFavorite = { write({ saved.setDirectoryFavorite(station, station.id !in directoryFavorites) }) },
                                 )
                             }
-                            val next = page.nextQuery()
-                            if (next != null && !searching && failure == null) item {
-                                TextButton(onClick = { requestPage(next) }, modifier = Modifier.testTag("radio-load-more")) {
+                            if (page.nextQuery() != null && !searching && failure == null) item {
+                                TextButton(onClick = directory::loadMore, modifier = Modifier.testTag("radio-load-more")) {
                                     Text(stringResource(R.string.radio_load_more))
                                 }
                             }

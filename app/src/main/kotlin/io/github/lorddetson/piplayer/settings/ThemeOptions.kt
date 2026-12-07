@@ -78,23 +78,25 @@ internal object ThemeOptionsJson {
 }
 
 internal object ThemeOptionsSettings {
-    fun shapesKey(themeId: String) = stringPreferencesKey("theme_shapes_$themeId")
-    fun libraryRowsKey(themeId: String) = stringPreferencesKey("theme_library_rows_$themeId")
+    fun shapesKey(themeId: String, orientation: ThemeLayoutOrientation = ThemeLayoutOrientation.PORTRAIT) =
+        stringPreferencesKey("theme_shapes_${orientation.storageId(themeId)}")
+    fun libraryRowsKey(themeId: String, orientation: ThemeLayoutOrientation = ThemeLayoutOrientation.PORTRAIT) =
+        stringPreferencesKey("theme_library_rows_${orientation.storageId(themeId)}")
 
-    fun savedShapes(preferences: Preferences, themeId: String): ThemeShapes? =
-        read(preferences[shapesKey(themeId)], ThemeOptionsJson::readShapes)
+    fun savedShapes(preferences: Preferences, themeId: String, orientation: ThemeLayoutOrientation = ThemeLayoutOrientation.PORTRAIT): ThemeShapes? =
+        read(preferences[shapesKey(themeId, orientation)], ThemeOptionsJson::readShapes)
 
-    fun savedLibraryRows(preferences: Preferences, themeId: String): LibraryRowOptions? =
-        read(preferences[libraryRowsKey(themeId)], ThemeOptionsJson::readLibraryRows)
+    fun savedLibraryRows(preferences: Preferences, themeId: String, orientation: ThemeLayoutOrientation = ThemeLayoutOrientation.PORTRAIT): LibraryRowOptions? =
+        read(preferences[libraryRowsKey(themeId, orientation)], ThemeOptionsJson::readLibraryRows)
 
-    fun storeShapes(preferences: MutablePreferences, themeId: String, shapes: ThemeShapes?) {
-        val key = shapesKey(themeId)
+    fun storeShapes(preferences: MutablePreferences, themeId: String, shapes: ThemeShapes?, orientation: ThemeLayoutOrientation = ThemeLayoutOrientation.PORTRAIT) {
+        val key = shapesKey(themeId, orientation)
         if (shapes == null || shapes.isStock) preferences.remove(key)
         else preferences[key] = ThemeOptionsJson.writeShapes(shapes).toString()
     }
 
-    fun storeLibraryRows(preferences: MutablePreferences, themeId: String, rows: LibraryRowOptions?) {
-        val key = libraryRowsKey(themeId)
+    fun storeLibraryRows(preferences: MutablePreferences, themeId: String, rows: LibraryRowOptions?, orientation: ThemeLayoutOrientation = ThemeLayoutOrientation.PORTRAIT) {
+        val key = libraryRowsKey(themeId, orientation)
         if (rows == null || rows.hidden.isEmpty()) preferences.remove(key)
         else preferences[key] = ThemeOptionsJson.writeLibraryRows(rows).toString()
     }

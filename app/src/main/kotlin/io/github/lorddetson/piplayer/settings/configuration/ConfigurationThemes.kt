@@ -11,11 +11,17 @@ import io.github.lorddetson.piplayer.settings.MiniPlayerPanelDocument
 import io.github.lorddetson.piplayer.settings.NowPlayingPanelDocument
 import io.github.lorddetson.piplayer.settings.NowPlayingRow
 import io.github.lorddetson.piplayer.settings.ThemeFontSelection
+import io.github.lorddetson.piplayer.settings.ThemeLayoutOrientation
+import io.github.lorddetson.piplayer.settings.ThemeLayoutOrientation.LANDSCAPE
+import io.github.lorddetson.piplayer.settings.ThemeLayoutOrientation.PORTRAIT
 import io.github.lorddetson.piplayer.settings.ThemeMode
 import io.github.lorddetson.piplayer.settings.ThemeOptionsSettings
 import io.github.lorddetson.piplayer.settings.ThemePalette
 import io.github.lorddetson.piplayer.settings.UiCanvasSettings
+import io.github.lorddetson.piplayer.settings.UiGestureEnvironment
 import io.github.lorddetson.piplayer.settings.UiGestureProfile
+import io.github.lorddetson.piplayer.settings.UiSurface
+import io.github.lorddetson.piplayer.settings.UiThemeCanvases
 import io.github.lorddetson.piplayer.settings.bottomNavigationLayouts
 import io.github.lorddetson.piplayer.settings.librarytabs.LibraryPanelDocument
 import io.github.lorddetson.piplayer.settings.librarytabs.CustomTabsSettings
@@ -119,46 +125,139 @@ internal object ConfigurationThemes {
     }
 
     fun isValid(preferences: Preferences, themeId: String, allowDormantLibraryGestures: Boolean = false): Boolean {
-        val canvases = UiCanvasSettings.validatedLayouts(preferences, themeId) ?: return false
-        val tabIds = CustomTabsSettings.definitionsOf(preferences).keys
-        val storedTabs = LibraryTabsSettings.savedPanelDocument(preferences, themeId)?.referencedCustomTabIds().orEmpty()
-        if (!tabIds.containsAll(storedTabs) || !tabIds.containsAll(canvases.referencedCustomTabIds())) return false
-        return validateConfigurationLayout(
-            canvases = canvases,
-            library = LibraryTabsSettings.panelOf(preferences, themeId),
-            player = nowPlayingPanels.panelOf(preferences, themeId),
-            miniPlayer = miniPlayerPanels.panelOf(preferences, themeId),
-            navigation = bottomNavigationLayouts.panelOf(preferences, themeId),
-            allowDormantLibraryGestures = allowDormantLibraryGestures,
+        val environments = environments(preferences, themeId, allowDormantLibraryGestures) ?: return false
+        return validateConfigurationGestures(
+            UiCanvasSettings.sharedGestures(preferences, themeId),
+            environments,
+            adaptiveLandscape = adaptiveStockSurfaces(preferences, themeId, LANDSCAPE),
         )
+    }
+
+    /**
+     * Prunes saved assignments only when neither orientation reaches the trigger and all targets.
+     * Newly supplied assignments must be reachable and protected stock actions must survive in both orientations.
+     */
+    fun reconcileLiveLayout(
+        before: Preferences,
+        candidate: MutablePreferences,
+        themeId: String,
+        measuredSurface: Pair<UiSurface, UiGestureEnvironment>? = null,
+        orientation: ThemeLayoutOrientation = PORTRAIT,
+    ): Boolean {
+        val environments = environments(candidate, themeId, allowDormantLibraryGestures = false)?.toMutableList() ?: return false
+        measuredSurface?.let { (surface, measured) ->
+            val catalog = environments[orientation.ordinal].getValue(surface)
+            val current = catalog.mounted
+            val mounted = current.copy(
+                components = current.components intersect measured.components,
+                groups = current.groups.filter { it in measured.groups },
+                stock = (measured.stock + current.stock).distinctBy { it.slot },
+            )
+            environments[orientation.ordinal] += surface to catalog.copy(mounted = mounted)
+        }
+        val previous = UiCanvasSettings.sharedGestures(before, themeId)
+        val draft = UiCanvasSettings.sharedGestures(candidate, themeId)
+        val retained = draft.surfaces.entries.fold(draft) { profile, (surface, assignments) ->
+            val old = previous.surfaces[surface]?.bindings.orEmpty()
+            profile.editSurface(surface, assignments.copy(bindings = assignments.bindings.filter { binding ->
+                binding !in old || environments.any { it.getValue(surface).supports(binding) }
+            }))
+        }
+        if (!validateConfigurationGestures(
+                retained, environments, previous,
+                adaptiveLandscape = adaptiveStockSurfaces(candidate, themeId, LANDSCAPE),
+            )
+        ) return false
+        if (retained != draft) {
+            val portrait = UiCanvasSettings.savedLayouts(candidate, themeId)
+            UiCanvasSettings.store(candidate, themeId, portrait.copy(gestures = retained))
+        }
+        return true
+    }
+
+    private fun environments(
+        preferences: Preferences,
+        themeId: String,
+        allowDormantLibraryGestures: Boolean,
+    ): List<Map<UiSurface, ConfigurationGestureEnvironment>>? {
+        val tabIds = CustomTabsSettings.definitionsOf(preferences).keys
+        return ThemeLayoutOrientation.entries.map { orientation ->
+            val canvases = UiCanvasSettings.validatedLayouts(preferences, themeId, orientation) ?: return null
+            val storedTabs = LibraryTabsSettings.savedPanelDocument(preferences, themeId, orientation)
+                ?.referencedCustomTabIds().orEmpty()
+            if (!tabIds.containsAll(storedTabs) || !tabIds.containsAll(canvases.referencedCustomTabIds())) return null
+            configurationGestureEnvironments(
+                canvases = canvases,
+                library = LibraryTabsSettings.panelOf(preferences, themeId, orientation),
+                player = nowPlayingPanels.panelOf(preferences, themeId, orientation),
+                miniPlayer = miniPlayerPanels.panelOf(preferences, themeId, orientation),
+                navigation = bottomNavigationLayouts.panelOf(preferences, themeId, orientation),
+                allowDormantLibraryGestures = allowDormantLibraryGestures,
+            ) ?: return null
+        }
     }
 
     fun referencesAnyTab(preferences: Preferences, ids: Set<String>): Boolean {
         val themeIds = ThemeMode.entries.map(ThemeMode::stored) + CustomThemesSettings.storedThemes(preferences).keys
         return themeIds.any { themeId ->
-            LibraryTabsSettings.savedPanelDocument(preferences, themeId)?.referencedCustomTabIds()?.any { it in ids } == true ||
-                UiCanvasSettings.savedLayouts(preferences, themeId).referencedCustomTabIds().any { it in ids }
+            ThemeLayoutOrientation.entries.any { orientation ->
+                LibraryTabsSettings.savedPanelDocument(preferences, themeId, orientation)
+                    ?.referencedCustomTabIds()?.any { it in ids } == true ||
+                    UiCanvasSettings.savedLayouts(preferences, themeId, orientation).referencedCustomTabIds().any { it in ids }
+            }
         }
     }
 
-    fun layoutKeys(themeId: String): List<Preferences.Key<String>> = listOf(
-        AppearanceSettings.themeLayoutKey(themeId), LibraryTabsSettings.panelKey(themeId), nowPlayingPanels.key(themeId),
-        miniPlayerPanels.key(themeId), bottomNavigationLayouts.key(themeId), UiCanvasSettings.key(themeId),
-        ThemeOptionsSettings.shapesKey(themeId), ThemeOptionsSettings.libraryRowsKey(themeId),
+    fun layoutKeys(themeId: String): List<Preferences.Key<String>> =
+        ThemeLayoutOrientation.entries.flatMap { layoutKeys(themeId, it) }
+
+    fun adaptiveStockSurfaces(
+        preferences: Preferences,
+        themeId: String,
+        orientation: ThemeLayoutOrientation,
+        layouts: UiThemeCanvases = UiCanvasSettings.savedLayouts(preferences, themeId, orientation),
+    ): Set<UiSurface> {
+        if (orientation != LANDSCAPE) return emptySet()
+        val workspace = layouts.panels[UiSurface.LIBRARY_WORKSPACE]
+        fun masks(id: String): Boolean = workspace != null &&
+            workspace.items.none { it.id == id } && workspace.hiddenStock?.contains(id) != false
+
+        return UiSurface.entries.filterTo(mutableSetOf()) { surface ->
+            surface !in layouts.panels && when (surface) {
+                UiSurface.LIBRARY -> LibraryTabsSettings.panelKey(themeId, orientation) !in preferences &&
+                    !masks("workspace:tabs") && !masks("workspace:toolbar")
+                UiSurface.NOW_PLAYING -> nowPlayingPanels.key(themeId, orientation) !in preferences
+                UiSurface.MINI_PLAYER -> miniPlayerPanels.key(themeId, orientation) !in preferences && !masks("workspace:mini_player")
+                UiSurface.BOTTOM_NAVIGATION -> bottomNavigationLayouts.key(themeId, orientation) !in preferences && !masks("workspace:navigation")
+                UiSurface.LIBRARY_WORKSPACE -> true
+            }
+        }
+    }
+
+    private fun layoutKeys(themeId: String, orientation: ThemeLayoutOrientation): List<Preferences.Key<String>> = listOf(
+        AppearanceSettings.themeLayoutKey(themeId, orientation), LibraryTabsSettings.panelKey(themeId, orientation),
+        nowPlayingPanels.key(themeId, orientation), miniPlayerPanels.key(themeId, orientation),
+        bottomNavigationLayouts.key(themeId, orientation), UiCanvasSettings.key(themeId, orientation),
+        ThemeOptionsSettings.shapesKey(themeId, orientation), ThemeOptionsSettings.libraryRowsKey(themeId, orientation),
     )
 
-    private fun layoutSnapshot(preferences: Preferences, themeId: String): ThemeLayoutPatch {
-        val canvases = UiCanvasSettings.savedLayouts(preferences, themeId)
+    private fun layoutSnapshot(preferences: Preferences, themeId: String): ThemeLayoutPatch =
+        orientationSnapshot(preferences, themeId, PORTRAIT).copy(
+            landscape = orientationSnapshot(preferences, themeId, LANDSCAPE).takeUnless { it == ThemeLayoutPatch() }?.let(::Explicit),
+        )
+
+    private fun orientationSnapshot(preferences: Preferences, themeId: String, orientation: ThemeLayoutOrientation): ThemeLayoutPatch {
+        val canvases = UiCanvasSettings.savedLayouts(preferences, themeId, orientation)
         return ThemeLayoutPatch(
-            presentation = AppearanceSettings.savedPresentation(preferences, themeId)?.let(::Explicit),
-            library = LibraryTabsSettings.savedPanel(preferences, themeId)?.let(::Explicit),
-            player = nowPlayingPanels.savedPanel(preferences, themeId)?.let(::Explicit),
-            miniPlayer = miniPlayerPanels.savedPanel(preferences, themeId)?.let(::Explicit),
-            navigation = bottomNavigationLayouts.savedPanel(preferences, themeId)?.let(::Explicit),
+            presentation = AppearanceSettings.savedPresentation(preferences, themeId, orientation)?.let(::Explicit),
+            library = LibraryTabsSettings.savedPanel(preferences, themeId, orientation)?.let(::Explicit),
+            player = nowPlayingPanels.savedPanel(preferences, themeId, orientation)?.let(::Explicit),
+            miniPlayer = miniPlayerPanels.savedPanel(preferences, themeId, orientation)?.let(::Explicit),
+            navigation = bottomNavigationLayouts.savedPanel(preferences, themeId, orientation)?.let(::Explicit),
             canvases = canvases.panels.mapValues { Explicit(it.value) },
-            gestures = canvases.gestures.takeUnless(UiGestureProfile::isEmpty)?.let(::Explicit),
-            shapes = ThemeOptionsSettings.savedShapes(preferences, themeId)?.let(::Explicit),
-            libraryRows = ThemeOptionsSettings.savedLibraryRows(preferences, themeId)?.let(::Explicit),
+            gestures = canvases.gestures.takeIf { orientation == PORTRAIT && !it.isEmpty }?.let(::Explicit),
+            shapes = ThemeOptionsSettings.savedShapes(preferences, themeId, orientation)?.let(::Explicit),
+            libraryRows = ThemeOptionsSettings.savedLibraryRows(preferences, themeId, orientation)?.let(::Explicit),
         )
     }
 
@@ -183,6 +282,22 @@ internal object ConfigurationThemes {
     }
 
     private fun mergeLayout(preferences: MutablePreferences, themeId: String, change: ThemeLayoutPatch): Boolean {
+        if (!mergeOrientation(preferences, themeId, PORTRAIT, change)) return false
+        val landscape = change.landscape ?: return true
+        val variant = landscape.value
+        if (variant == null) {
+            layoutKeys(themeId, LANDSCAPE).forEach { preferences.remove(it) }
+            return true
+        }
+        return variant.landscape == null && variant.gestures == null && mergeOrientation(preferences, themeId, LANDSCAPE, variant)
+    }
+
+    private fun mergeOrientation(
+        preferences: MutablePreferences,
+        themeId: String,
+        orientation: ThemeLayoutOrientation,
+        change: ThemeLayoutPatch,
+    ): Boolean {
         if (change.library?.value?.let { panel ->
                 val document = LibraryPanelDocument.from(panel)
                 val mentioned = panel.tabs.order.filter(::isCustomTabId)
@@ -198,21 +313,21 @@ internal object ConfigurationThemes {
             change.navigation?.value?.let { BottomNavigationDocument.from(it).toLayout() != it } == true
         ) return false
 
-        val old = layoutSnapshot(preferences, themeId)
+        val old = orientationSnapshot(preferences, themeId, orientation)
         change.presentation?.takeUnless { it == old.presentation }?.let {
-            val key = AppearanceSettings.themeLayoutKey(themeId)
+            val key = AppearanceSettings.themeLayoutKey(themeId, orientation)
             val value = it.value
             if (value == null) preferences.remove(key) else preferences[key] = value.stored
         }
-        change.library?.takeUnless { it == old.library }?.let { LibraryTabsSettings.storePanel(preferences, themeId, it.value) }
-        change.player?.takeUnless { it == old.player }?.let { nowPlayingPanels.storePanel(preferences, themeId, it.value) }
-        change.miniPlayer?.takeUnless { it == old.miniPlayer }?.let { miniPlayerPanels.storePanel(preferences, themeId, it.value) }
-        change.navigation?.takeUnless { it == old.navigation }?.let { bottomNavigationLayouts.storePanel(preferences, themeId, it.value) }
-        change.shapes?.takeUnless { it == old.shapes }?.let { ThemeOptionsSettings.storeShapes(preferences, themeId, it.value) }
-        change.libraryRows?.takeUnless { it == old.libraryRows }?.let { ThemeOptionsSettings.storeLibraryRows(preferences, themeId, it.value) }
+        change.library?.takeUnless { it == old.library }?.let { LibraryTabsSettings.storePanel(preferences, themeId, it.value, orientation) }
+        change.player?.takeUnless { it == old.player }?.let { nowPlayingPanels.storePanel(preferences, themeId, it.value, orientation) }
+        change.miniPlayer?.takeUnless { it == old.miniPlayer }?.let { miniPlayerPanels.storePanel(preferences, themeId, it.value, orientation) }
+        change.navigation?.takeUnless { it == old.navigation }?.let { bottomNavigationLayouts.storePanel(preferences, themeId, it.value, orientation) }
+        change.shapes?.takeUnless { it == old.shapes }?.let { ThemeOptionsSettings.storeShapes(preferences, themeId, it.value, orientation) }
+        change.libraryRows?.takeUnless { it == old.libraryRows }?.let { ThemeOptionsSettings.storeLibraryRows(preferences, themeId, it.value, orientation) }
 
         if (change.canvases.isEmpty() && change.gestures == null) return true
-        val canvasBefore = UiCanvasSettings.savedLayouts(preferences, themeId)
+        val canvasBefore = UiCanvasSettings.savedLayouts(preferences, themeId, orientation)
         val updatedPanels = canvasBefore.panels.toMutableMap()
         for ((surface, entry) in change.canvases) {
             val replacement = entry.value
@@ -221,7 +336,7 @@ internal object ConfigurationThemes {
         val gestures = change.gestures.merge(canvasBefore.gestures) ?: UiGestureProfile()
         val updated = canvasBefore.copy(panels = updatedPanels, gestures = gestures)
         if (!updated.isValid) return false
-        if (updated != canvasBefore) UiCanvasSettings.store(preferences, themeId, updated)
+        if (updated != canvasBefore) UiCanvasSettings.store(preferences, themeId, updated, orientation)
         return true
     }
 

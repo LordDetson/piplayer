@@ -4,13 +4,17 @@ import android.content.ContentUris
 import android.content.ContentValues
 import android.provider.MediaStore
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -123,6 +127,65 @@ class ManualTagEncodingTest {
             compose.waitUntil(10_000) { displayed(title, listOf(genre)) }
             compose.onNodeWithText(app.getString(R.string.review_undo)).performClick()
             compose.waitUntil(10_000) { displayed(original, emptyList()) }
+            checkBytes()
+        }
+    }
+
+    @Test
+    fun draftAndFillOnlyChoiceSurviveRecreationAndReturningFromPreview() = runBlocking<Unit> {
+        val app = TestFiles.targetContext
+        val original = "Ёжик в тумане"
+        val title = "Title edited before recreation"
+        val genre = "Genre edited before recreation"
+        val genreField = hasTestTag("manual-tag-GENRE")
+        val fillLabel = hasText(app.getString(R.string.manual_tag_fill_empty, app.getString(R.string.details_field_genre)))
+        // Genre is the first field with a fill-only choice, followed by Comment.
+        fun genreFillChoice() = compose.onAllNodes(isToggleable())[0]
+
+        withTrack("playback/tagged-44100-stereo.mp3", original) { id, checkBytes ->
+            val scenario = compose.activityRule.scenario
+            fun attachEditor() {
+                scenario.onActivity { activity ->
+                    activity.setContent { PiPlayerTheme { ManualTagEditorScreen(id, onBack = {}) } }
+                }
+            }
+
+            attachEditor()
+            compose.waitUntilExactlyOneExists(hasTestTag("manual-tag-TITLE"), timeoutMillis = 10_000)
+            compose.onNodeWithTag("manual-tag-TITLE").performSemanticsAction(SemanticsActions.SetText) {
+                assertThat(it(AnnotatedString(title))).isTrue()
+            }
+            compose.onNode(hasScrollAction()).performScrollToNode(genreField)
+            compose.onNode(genreField).performSemanticsAction(SemanticsActions.SetText) {
+                assertThat(it(AnnotatedString(genre))).isTrue()
+            }
+            compose.onNode(hasScrollAction()).performScrollToNode(fillLabel)
+            genreFillChoice().assertIsOn().performClick()
+            compose.onNodeWithText(app.getString(R.string.manual_tag_review)).performClick()
+
+            scenario.recreate()
+            attachEditor()
+            compose.onNodeWithTag("manual-tag-save-in-player").assertExists()
+            compose.onNodeWithText(app.getString(R.string.manual_tag_continue_editing)).performClick()
+            compose.onNode(hasScrollAction()).performScrollToNode(hasTestTag("manual-tag-TITLE"))
+            compose.onNodeWithTag("manual-tag-TITLE").assertTextContains(title)
+            compose.onNode(hasScrollAction()).performScrollToNode(genreField)
+            compose.onNode(genreField).assertTextContains(genre)
+            compose.onNode(hasScrollAction()).performScrollToNode(fillLabel)
+            genreFillChoice().assertIsOff()
+
+            compose.onNodeWithText(app.getString(R.string.manual_tag_review)).performClick()
+            compose.onNodeWithTag("manual-tag-save-in-player").performClick()
+            compose.waitUntilExactlyOneExists(hasText(app.getString(R.string.manual_tag_saved_in_player)), timeoutMillis = 10_000)
+            compose.onNode(hasScrollAction()).performScrollToNode(fillLabel)
+            genreFillChoice().assertIsOn()
+            val dao = Library.database(app).library()
+            compose.waitUntil(10_000) {
+                runBlocking {
+                    dao.displays().single { it.fileId == id }.title == title &&
+                        dao.displayGenres(id).map { it.name } == listOf(genre)
+                }
+            }
             checkBytes()
         }
     }

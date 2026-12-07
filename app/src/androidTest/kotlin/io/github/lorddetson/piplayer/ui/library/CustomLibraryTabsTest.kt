@@ -1,10 +1,14 @@
 package io.github.lorddetson.piplayer.ui.library
 
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
@@ -16,8 +20,10 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.AnnotatedString
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.lorddetson.piplayer.MainActivity
 import io.github.lorddetson.piplayer.R
@@ -26,6 +32,8 @@ import io.github.lorddetson.piplayer.library.FakeMediaIndex
 import io.github.lorddetson.piplayer.library.FakeMediaIndex.Companion.row
 import io.github.lorddetson.piplayer.library.Library
 import io.github.lorddetson.piplayer.library.LibraryRule
+import io.github.lorddetson.piplayer.library.customtabs.CustomTabSource
+import io.github.lorddetson.piplayer.library.customtabs.CustomTabSourceDraft
 import io.github.lorddetson.piplayer.library.identity.Hex
 import io.github.lorddetson.piplayer.library.tagpass.DurationSource
 import io.github.lorddetson.piplayer.library.values.DecidedField
@@ -48,6 +56,7 @@ import io.github.lorddetson.piplayer.settings.UiGestureSlot
 import io.github.lorddetson.piplayer.settings.UiGestureTarget
 import io.github.lorddetson.piplayer.settings.UiSurface
 import io.github.lorddetson.piplayer.settings.UiSurfaceGestures
+import io.github.lorddetson.piplayer.settings.librarytabs.CustomTabWrite
 import io.github.lorddetson.piplayer.settings.librarytabs.CustomTabsSettings
 import io.github.lorddetson.piplayer.settings.librarytabs.LibraryTabsSettings
 import io.github.lorddetson.piplayer.ui.GrantAudioPermission
@@ -97,6 +106,84 @@ class CustomLibraryTabsTest {
         compose.activityRule.scenario.recreate()
         compose.waitUntilExactlyOneExists(songs and hasText("Alpha"), timeoutMillis = 10_000)
         compose.onNode(hasAnyAncestor(hasTestTag(LibraryTags.TABS)) and hasText("Rock tracks")).assertIsSelected()
+    }
+
+    @Test
+    fun rotatingKeepsTheNewTabNameAndRuleUntilSavingTheSharedDefinition() = withTabRotation {
+        val settings = CustomTabsSettings(context)
+        val initial = runBlocking { settings.tabs.first() }
+        openCreate()
+        replaceText("custom_tab_name", "Rock after rotation")
+        tap("custom_tab_source_rules")
+        tap("custom_tab_rule_field_0")
+        tap("custom_tab_rule_genre_0")
+        replaceText("custom_tab_rule_value_0", "rock")
+
+        rotate(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, Configuration.ORIENTATION_LANDSCAPE)
+        compose.onNode(hasTestTag("custom_tab_name")).assertTextContains("Rock after rotation")
+        compose.onNode(hasTestTag("custom_tab_rule_value_0")).assertTextContains("rock")
+        assertThat(runBlocking { settings.tabs.first() }).isEqualTo(initial)
+        compose.onNode(hasTestTag("custom_tab_save")).assertIsEnabled().performClick()
+        compose.waitUntilDoesNotExist(hasTestTag("custom_tab_save"), timeoutMillis = 5_000)
+
+        rotate(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
+        val songs = hasAnyAncestor(hasTestTag("custom_tab_songs"))
+        compose.waitUntilExactlyOneExists(songs and hasText("Alpha"), timeoutMillis = 10_000)
+        compose.onNode(songs and hasText("Charlie")).assertExists()
+        compose.onNode(songs and hasText("Bravo")).assertDoesNotExist()
+        compose.onNode(tab("Rock after rotation")).assertIsSelected()
+    }
+
+    @Test
+    fun rotatingKeepsTheEditedTabDraftAndCancelLeavesTheOriginalDefinition() = withTabRotation {
+        createTitleTab("Only Alpha")
+        val settings = CustomTabsSettings(context)
+        val original = runBlocking { settings.tabs.first().single() }
+        compose.onNode(tab("Only Alpha")).performTouchInput { longClick() }
+        tap("custom_tab_edit")
+        replaceText("custom_tab_name", "Only Bravo")
+        replaceText("custom_tab_rule_value_0", "Bravo")
+
+        rotate(ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE, Configuration.ORIENTATION_LANDSCAPE)
+        compose.onNode(hasTestTag("custom_tab_name")).assertTextContains("Only Bravo")
+        compose.onNode(hasTestTag("custom_tab_rule_value_0")).assertTextContains("Bravo")
+        assertThat(runBlocking { settings.tabs.first().single() }).isEqualTo(original)
+        compose.onNode(hasAnyAncestor(isDialog()) and hasText(compose.activity.getString(R.string.dialog_cancel))).performClick()
+        compose.waitUntilDoesNotExist(hasTestTag("custom_tab_name"), timeoutMillis = 5_000)
+
+        rotate(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
+        compose.onNode(tab("Only Alpha")).performTouchInput { longClick() }
+        tap("custom_tab_edit")
+        compose.onNode(hasTestTag("custom_tab_name")).assertTextContains("Only Alpha")
+        compose.onNode(hasTestTag("custom_tab_rule_value_0")).assertTextContains("Alpha")
+    }
+
+    @Test
+    fun rotatingKeepsTheRebindPickerOpenUntilChoosingAReplacement() = withTabRotation {
+        val playlists = UserData.playlists(context)
+        val settings = CustomTabsSettings(context)
+        val originalId = makePlaylist("Original playlist", listOf(1L))
+        val original = runBlocking {
+            val playlist = checkNotNull(playlists.playlistFlow(originalId).first())
+            val source = CustomTabSourceDraft.Playlist(originalId, playlist.createdAt, playlist.name)
+            assertThat(settings.create("Playlist tab", source, select = true)).isEqualTo(CustomTabWrite.STORED)
+            playlists.delete(originalId)
+            settings.tabs.first().single()
+        }
+        val replacement = makePlaylist("Replacement after rotation", listOf(2L))
+        compose.waitUntilExactlyOneExists(hasTestTag("custom_tab_missing"), timeoutMillis = 10_000)
+        tap("custom_tab_rebind")
+        val option = hasText("Replacement after rotation") and hasAnyAncestor(isDialog())
+        compose.waitUntilExactlyOneExists(option, timeoutMillis = 5_000)
+
+        rotate(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, Configuration.ORIENTATION_LANDSCAPE)
+        compose.onNode(isDialog()).assertExists()
+        compose.waitUntilExactlyOneExists(option, timeoutMillis = 5_000)
+        assertThat(runBlocking { settings.tabs.first().single() }).isEqualTo(original)
+        compose.onNode(option).performClick()
+        val bravo = hasAnyAncestor(hasTestTag("custom_tab_songs")) and hasText("Bravo")
+        compose.waitUntilExactlyOneExists(bravo, timeoutMillis = 10_000)
+        assertThat(runBlocking { settings.tabs.first().single().resolvedSource }).isEqualTo(CustomTabSource.Playlist(replacement))
     }
 
     @Test
@@ -332,6 +419,36 @@ class CustomLibraryTabsTest {
         compose.onNode(hasTestTag("custom_tab_rule_value_0")).performTextInput("Alpha")
         tap("custom_tab_save")
         compose.waitUntilExactlyOneExists(tab(name), timeoutMillis = 10_000)
+    }
+
+    private fun withTabRotation(block: () -> Unit) =
+        withStockPlayerTheme(context, "library_", "custom_library_tab_", "ui_canvas_") {
+            val scenario = compose.activityRule.scenario
+            var original = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            scenario.onActivity { original = it.requestedOrientation }
+            try {
+                rotate(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
+                block()
+            } finally {
+                scenario.onActivity { it.requestedOrientation = original }
+            }
+        }
+
+    private fun rotate(request: Int, expected: Int) {
+        val scenario = compose.activityRule.scenario
+        scenario.onActivity { it.requestedOrientation = request }
+        compose.waitUntil(timeoutMillis = 10_000) {
+            var actual = Configuration.ORIENTATION_UNDEFINED
+            scenario.onActivity { actual = it.resources.configuration.orientation }
+            actual == expected
+        }
+        compose.waitForIdle()
+    }
+
+    private fun replaceText(tag: String, text: String) {
+        compose.onNode(hasTestTag(tag)).performSemanticsAction(SemanticsActions.SetText) {
+            assertThat(it(AnnotatedString(text))).isTrue()
+        }
     }
 
     private fun tab(name: String) = hasAnyAncestor(hasTestTag(LibraryTags.TABS)) and hasText(name)

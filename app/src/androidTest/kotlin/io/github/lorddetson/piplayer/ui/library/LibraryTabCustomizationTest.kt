@@ -1,5 +1,7 @@
 package io.github.lorddetson.piplayer.ui.library
 
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsSelected
@@ -24,6 +26,7 @@ import io.github.lorddetson.piplayer.R
 import io.github.lorddetson.piplayer.TestFiles
 import io.github.lorddetson.piplayer.settings.SettingsFiles
 import io.github.lorddetson.piplayer.settings.AppearanceSettings
+import io.github.lorddetson.piplayer.settings.ThemeLayoutOrientation
 import io.github.lorddetson.piplayer.settings.ThemeMode
 import io.github.lorddetson.piplayer.settings.librarytabs.LibraryTabLayout
 import io.github.lorddetson.piplayer.settings.librarytabs.LibraryTabsSettings
@@ -192,6 +195,38 @@ class LibraryTabCustomizationTest {
         awaitLayout { it.visible.take(2) == listOf("albums", "songs") }
         tab(R.string.tab_albums).assertIsSelected()
         compose.onNodeWithTag("library_tab_editor").assertDoesNotExist()
+    }
+
+    @Test
+    fun aTabHiddenOnlyInLandscapeDoesNotReplaceThePortraitSelection() {
+        val scenario = compose.activityRule.scenario
+        var originalOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        scenario.onActivity { originalOrientation = it.requestedOrientation }
+        fun rotate(request: Int, expected: Int) {
+            scenario.onActivity { it.requestedOrientation = request }
+            compose.waitUntil(10_000) {
+                var orientation = Configuration.ORIENTATION_UNDEFINED
+                scenario.onActivity { orientation = it.resources.configuration.orientation }
+                orientation == expected
+            }
+        }
+        try {
+            rotate(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
+            tab(R.string.tab_songs).performClick()
+            assertThat(runBlocking {
+                LibraryTabsSettings(file).setVisible("songs", false, orientation = ThemeLayoutOrientation.LANDSCAPE)
+            }).isEqualTo(io.github.lorddetson.piplayer.settings.librarytabs.LibraryTabWrite.STORED)
+
+            rotate(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, Configuration.ORIENTATION_LANDSCAPE)
+            compose.waitUntilDoesNotExist(tabMatcher(R.string.tab_songs), timeoutMillis = 5_000)
+            tab(R.string.tab_albums).assertIsSelected()
+
+            rotate(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
+            compose.waitUntilExactlyOneExists(tabMatcher(R.string.tab_songs), timeoutMillis = 5_000)
+            tab(R.string.tab_songs).assertIsSelected()
+        } finally {
+            scenario.onActivity { it.requestedOrientation = originalOrientation }
+        }
     }
 
     @Test

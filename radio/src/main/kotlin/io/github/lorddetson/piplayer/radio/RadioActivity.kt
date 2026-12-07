@@ -5,6 +5,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
@@ -13,6 +14,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.lorddetson.piplayer.RadioSplitCompat
 import io.github.lorddetson.piplayer.net.OnlineGate
 import io.github.lorddetson.piplayer.playback.RadioPlayback
@@ -25,6 +28,15 @@ import io.github.lorddetson.piplayer.ui.theme.ThemeWindow
 
 class RadioActivity : ComponentActivity() {
     private lateinit var initialAppearance: Appearance
+    private val directory by viewModels<RadioDirectoryViewModel> {
+        viewModelFactory {
+            initializer {
+                // Directory requests start only when the user submits a search or loads another page.
+                val client = RadioBrowserClient(OnlineGate { true })
+                RadioDirectoryViewModel(client::search)
+            }
+        }
+    }
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(newBase)
@@ -40,8 +52,6 @@ class RadioActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val appearanceSettings = AppearanceSettings(this)
         val saved = SavedRadioStations(this)
-        // Directory requests start only when the user submits a search or loads another page.
-        val directory = RadioBrowserClient(OnlineGate { true })
 
         setContent {
             val appearance by appearanceSettings.appearance.collectAsStateWithLifecycle(initialAppearance)

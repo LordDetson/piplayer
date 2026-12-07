@@ -9,6 +9,8 @@ import io.github.lorddetson.piplayer.library.customtabs.isCustomTabId
 import io.github.lorddetson.piplayer.settings.AppearanceSettings
 import io.github.lorddetson.piplayer.settings.builtInThemeLayout
 import io.github.lorddetson.piplayer.settings.SettingsFiles
+import io.github.lorddetson.piplayer.settings.ThemeLayoutOrientation
+import io.github.lorddetson.piplayer.settings.configuration.ConfigurationThemes
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -64,7 +66,7 @@ internal data class LibraryTabLayout(val order: List<String>, val hidden: Set<St
     }
 }
 
-internal enum class LibraryTabWrite { STORED, UNKNOWN_TAB, OUT_OF_BOUNDS, LAST_VISIBLE, THEME_CHANGED, WRITE_FAILED }
+internal enum class LibraryTabWrite { STORED, UNKNOWN_TAB, OUT_OF_BOUNDS, LAST_VISIBLE, THEME_CHANGED, INVALID_LAYOUT, WRITE_FAILED }
 
 internal data class LibraryPanelState(val themeId: String, val layout: LibraryPanelLayout)
 
@@ -72,22 +74,32 @@ internal data class LibraryPanelState(val themeId: String, val layout: LibraryPa
 internal class LibraryTabsSettings(private val file: DataStore<Preferences>) {
     constructor(context: Context) : this(SettingsFiles.settings(context))
 
-    val panel: Flow<LibraryPanelState> = file.data.map(::panelOf).distinctUntilChanged()
+    val panel: Flow<LibraryPanelState> = panel(ThemeLayoutOrientation.PORTRAIT)
     val layout: Flow<LibraryTabLayout> = panel.map { it.layout.tabs }.distinctUntilChanged()
 
+    fun panel(orientation: ThemeLayoutOrientation): Flow<LibraryPanelState> =
+        file.data.map { panelOf(it, orientation) }.distinctUntilChanged()
+
     /** Moves [id] to its final index in the editor, whose order includes hidden rows. */
-    suspend fun move(id: String, toIndex: Int): LibraryTabWrite = moveTo(id) { toIndex }
+    suspend fun move(id: String, toIndex: Int, orientation: ThemeLayoutOrientation = ThemeLayoutOrientation.PORTRAIT): LibraryTabWrite =
+        moveTo(id, orientation = orientation) { toIndex }
 
     /** Moves a visible tab to the current position of another visible tab. */
-    suspend fun moveToTab(id: String, target: String, themeId: String? = null): LibraryTabWrite = moveTo(id, themeId) { layout ->
+    suspend fun moveToTab(
+        id: String,
+        target: String,
+        themeId: String? = null,
+        orientation: ThemeLayoutOrientation = ThemeLayoutOrientation.PORTRAIT,
+    ): LibraryTabWrite = moveTo(id, themeId, orientation) { layout ->
         layout.order.indexOf(target).takeIf { id in layout.visible && target in layout.visible }
     }
 
     private suspend fun moveTo(
         id: String,
         themeId: String? = null,
+        orientation: ThemeLayoutOrientation,
         destination: (LibraryTabLayout) -> Int?,
-    ): LibraryTabWrite = update(themeId) { preferences, panel ->
+    ): LibraryTabWrite = update(themeId, orientation) { preferences, panel ->
         val layout = panel.layout.tabs
         val from = layout.order.indexOf(id)
         if (from < 0) return@update LibraryTabWrite.UNKNOWN_TAB
@@ -95,50 +107,78 @@ internal class LibraryTabsSettings(private val file: DataStore<Preferences>) {
         if (toIndex !in layout.order.indices) return@update LibraryTabWrite.OUT_OF_BOUNDS
         if (from != toIndex) {
             val reordered = layout.order.moved(from, toIndex)
-            storePanel(preferences, panel.themeId, panel.layout.copy(tabs = layout.copy(order = reordered)))
+            storePanel(preferences, panel.themeId, panel.layout.copy(tabs = layout.copy(order = reordered)), orientation)
         }
         LibraryTabWrite.STORED
     }
 
-    suspend fun setVisible(id: String, visible: Boolean, themeId: String? = null): LibraryTabWrite = update(themeId) { preferences, panel ->
+    suspend fun setVisible(
+        id: String,
+        visible: Boolean,
+        themeId: String? = null,
+        orientation: ThemeLayoutOrientation = ThemeLayoutOrientation.PORTRAIT,
+    ): LibraryTabWrite = update(themeId, orientation) { preferences, panel ->
         val layout = panel.layout.tabs
         if (id !in layout.order) return@update LibraryTabWrite.UNKNOWN_TAB
         if (!visible && layout.visible.singleOrNull() == id) return@update LibraryTabWrite.LAST_VISIBLE
         val hidden = if (visible) layout.hidden - id else layout.hidden + id
         if (hidden != layout.hidden) {
-            storePanel(preferences, panel.themeId, panel.layout.copy(tabs = layout.copy(hidden = hidden)))
+            storePanel(preferences, panel.themeId, panel.layout.copy(tabs = layout.copy(hidden = hidden)), orientation)
         }
         LibraryTabWrite.STORED
     }
 
-    suspend fun moveButton(id: String, target: String, themeId: String): LibraryTabWrite = update(themeId) { preferences, panel ->
+    suspend fun moveButton(
+        id: String,
+        target: String,
+        themeId: String,
+        orientation: ThemeLayoutOrientation = ThemeLayoutOrientation.PORTRAIT,
+    ): LibraryTabWrite = update(themeId, orientation) { preferences, panel ->
         val buttons = panel.layout.buttons
         if (id !in buttons.visible || target !in buttons.visible) return@update LibraryTabWrite.UNKNOWN_TAB
         if (id != target) {
             val reordered = buttons.order.moved(buttons.order.indexOf(id), buttons.order.indexOf(target))
-            storePanel(preferences, themeId, panel.layout.copy(buttons = buttons.copy(order = reordered)))
+            storePanel(preferences, themeId, panel.layout.copy(buttons = buttons.copy(order = reordered)), orientation)
         }
         LibraryTabWrite.STORED
     }
 
-    suspend fun setButtonVisible(id: String, visible: Boolean, themeId: String): LibraryTabWrite = update(themeId) { preferences, panel ->
+    suspend fun setButtonVisible(
+        id: String,
+        visible: Boolean,
+        themeId: String,
+        orientation: ThemeLayoutOrientation = ThemeLayoutOrientation.PORTRAIT,
+    ): LibraryTabWrite = update(themeId, orientation) { preferences, panel ->
         val buttons = panel.layout.buttons
         if (id !in buttons.order) return@update LibraryTabWrite.UNKNOWN_TAB
         val hidden = if (visible) buttons.hidden - id else buttons.hidden + id
         if (hidden != buttons.hidden) {
-            storePanel(preferences, themeId, panel.layout.copy(buttons = buttons.copy(hidden = hidden)))
+            storePanel(preferences, themeId, panel.layout.copy(buttons = buttons.copy(hidden = hidden)), orientation)
         }
         LibraryTabWrite.STORED
     }
 
     private suspend fun update(
         themeId: String?,
+        orientation: ThemeLayoutOrientation,
         change: (MutablePreferences, LibraryPanelState) -> LibraryTabWrite,
     ): LibraryTabWrite {
         var result = LibraryTabWrite.WRITE_FAILED
         val stored = SettingsFiles.edit(file) { preferences ->
-            val panel = panelOf(preferences)
-            result = if (themeId == null || themeId == panel.themeId) change(preferences, panel) else LibraryTabWrite.THEME_CHANGED
+            val panel = panelOf(preferences, orientation)
+            if (themeId != null && themeId != panel.themeId) {
+                result = LibraryTabWrite.THEME_CHANGED
+                return@edit
+            }
+            val candidate = preferences.toMutablePreferences()
+            result = change(candidate, panel)
+            if (result != LibraryTabWrite.STORED || candidate == preferences) return@edit
+            if (ConfigurationThemes.reconcileLiveLayout(preferences, candidate, panel.themeId)) {
+                preferences.asMap().keys.minus(candidate.asMap().keys).forEach { preferences.remove(it) }
+                preferences += candidate
+            } else {
+                result = LibraryTabWrite.INVALID_LAYOUT
+            }
         }
         return if (stored == null) LibraryTabWrite.WRITE_FAILED else result
     }
@@ -146,39 +186,47 @@ internal class LibraryTabsSettings(private val file: DataStore<Preferences>) {
     companion object {
         private const val PANEL_PREFIX = "library_panel_"
 
-        fun panelOf(preferences: Preferences): LibraryPanelState {
+        fun panelOf(preferences: Preferences, orientation: ThemeLayoutOrientation = ThemeLayoutOrientation.PORTRAIT): LibraryPanelState {
             val themeId = AppearanceSettings.panelThemeId(preferences)
-            return LibraryPanelState(themeId, panelOf(preferences, themeId))
+            return LibraryPanelState(themeId, panelOf(preferences, themeId, orientation))
         }
 
-        fun panelOf(preferences: Preferences, themeId: String): LibraryPanelLayout {
+        fun panelOf(preferences: Preferences, themeId: String, orientation: ThemeLayoutOrientation = ThemeLayoutOrientation.PORTRAIT): LibraryPanelLayout {
             val known = CustomTabsSettings.definitionsOf(preferences).keys
-            savedPanelDocument(preferences, themeId)?.toLayout(known)?.let { return it }
-            val fallback = builtInThemeLayout(themeId)?.library ?: LibraryPanelLayout()
+            savedPanelDocument(preferences, themeId, orientation)?.toLayout(known)?.let { return it }
+            val fallback = builtInThemeLayout(orientation.stockPanelThemeId(preferences, themeId))?.library ?: LibraryPanelLayout()
             val tabs = fallback.tabs
             return fallback.copy(tabs = LibraryTabLayout.fromStored(tabs.order, tabs.hidden, BuiltInLibraryTab.ids + known))
         }
 
-        fun savedPanel(preferences: Preferences, themeId: String): LibraryPanelLayout? =
-            savedPanelDocument(preferences, themeId)?.toLayout(CustomTabsSettings.definitionsOf(preferences).keys)
+        fun savedPanel(preferences: Preferences, themeId: String, orientation: ThemeLayoutOrientation = ThemeLayoutOrientation.PORTRAIT): LibraryPanelLayout? =
+            savedPanelDocument(preferences, themeId, orientation)?.toLayout(CustomTabsSettings.definitionsOf(preferences).keys)
 
-        fun savedPanelDocument(preferences: Preferences, themeId: String): LibraryPanelDocument? = try {
-            preferences[panelKey(themeId)]?.let { Json.decodeFromString<LibraryPanelDocument>(it) }
+        fun savedPanelDocument(preferences: Preferences, themeId: String, orientation: ThemeLayoutOrientation = ThemeLayoutOrientation.PORTRAIT): LibraryPanelDocument? = try {
+            preferences[panelKey(themeId, orientation)]?.let { Json.decodeFromString<LibraryPanelDocument>(it) }
         } catch (_: SerializationException) {
             null
         }
 
-        fun panelReferences(preferences: Preferences, themeId: String, id: String): Boolean =
-            savedPanelDocument(preferences, themeId)?.referencesTab(id) == true
+        fun panelReferences(preferences: Preferences, themeId: String, id: String, orientation: ThemeLayoutOrientation = ThemeLayoutOrientation.PORTRAIT): Boolean =
+            savedPanelDocument(preferences, themeId, orientation)?.referencesTab(id) == true
 
-        fun storePanel(preferences: MutablePreferences, themeId: String, layout: LibraryPanelLayout?) {
-            if (layout == null) preferences.remove(panelKey(themeId))
-            else preferences[panelKey(themeId)] = Json.encodeToString(LibraryPanelDocument.from(layout))
+        fun storePanel(
+            preferences: MutablePreferences,
+            themeId: String,
+            layout: LibraryPanelLayout?,
+            orientation: ThemeLayoutOrientation = ThemeLayoutOrientation.PORTRAIT,
+        ) {
+            val key = panelKey(themeId, orientation)
+            if (layout == null) preferences.remove(key)
+            else preferences[key] = Json.encodeToString(LibraryPanelDocument.from(layout))
         }
 
-        fun panelKey(themeId: String) = stringPreferencesKey("$PANEL_PREFIX$themeId")
+        fun panelKey(themeId: String, orientation: ThemeLayoutOrientation = ThemeLayoutOrientation.PORTRAIT) =
+            stringPreferencesKey(PANEL_PREFIX + orientation.storageId(themeId))
 
-        fun themeForKey(key: String): String? = key.takeIf { it.startsWith(PANEL_PREFIX) }?.removePrefix(PANEL_PREFIX)
+        fun themeForKey(key: String): String? = key.takeIf { it.startsWith(PANEL_PREFIX) }
+            ?.removePrefix(PANEL_PREFIX)?.let { ThemeLayoutOrientation.themeId(it) }
 
         private fun List<String>.moved(from: Int, to: Int): List<String> = toMutableList().apply { add(to, removeAt(from)) }
     }

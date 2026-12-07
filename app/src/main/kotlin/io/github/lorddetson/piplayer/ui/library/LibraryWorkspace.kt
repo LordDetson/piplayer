@@ -2,9 +2,13 @@ package io.github.lorddetson.piplayer.ui.library
 
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -19,8 +23,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.lorddetson.piplayer.R
+import io.github.lorddetson.piplayer.settings.ThemeLayoutOrientation
 import io.github.lorddetson.piplayer.settings.UiSurface
 import io.github.lorddetson.piplayer.ui.customization.EditableUiPanel
 import io.github.lorddetson.piplayer.ui.customization.LocalStockUiSlots
@@ -28,6 +34,7 @@ import io.github.lorddetson.piplayer.ui.customization.LocalLibraryWorkspaceEntry
 import io.github.lorddetson.piplayer.ui.customization.StockUiSlot
 import io.github.lorddetson.piplayer.ui.customization.StockUiSlots
 import io.github.lorddetson.piplayer.ui.customization.UiCanvasComponent
+import io.github.lorddetson.piplayer.ui.customization.currentThemeLayoutOrientation
 
 internal class LibraryWorkspaceChrome(
     val miniPlayer: @Composable () -> Unit,
@@ -42,12 +49,19 @@ internal fun LibraryWorkspace(
     chrome: LibraryWorkspaceChrome?,
     toolbar: @Composable () -> Unit,
     tabs: @Composable () -> Unit,
-    header: @Composable (StockUiSlots?) -> Unit,
+    allowSidebar: Boolean,
+    header: @Composable (StockUiSlots?, Dp?, (@Composable (Modifier) -> Unit)?) -> Unit,
     content: @Composable (Modifier) -> Unit,
 ) {
-    var needsRecovery by remember(themeId) { mutableStateOf(false) }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val orientation = currentThemeLayoutOrientation()
+    var needsRecovery by remember(themeId, orientation) { mutableStateOf(false) }
+    val safeArea = if (orientation == ThemeLayoutOrientation.LANDSCAPE) {
+        Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
+    } else Modifier
+    BoxWithConstraints(Modifier.fillMaxSize().then(safeArea)) {
         val paneHeight = maxHeight
+        val sidebar = allowSidebar && orientation == ThemeLayoutOrientation.LANDSCAPE &&
+            maxWidth >= 640.dp && maxHeight >= 280.dp
         val components = buildList {
             add(UiCanvasComponent("workspace:toolbar", R.string.ui_edit_workspace_toolbar, height = 64.dp,
                 fillWidth = true, preserveGestures = true, scaleBlock = true, content = toolbar))
@@ -77,15 +91,20 @@ internal fun LibraryWorkspace(
         ) {
             val owner = LocalStockUiSlots.current
             val edit = LocalLibraryWorkspaceEntry.current
+            val songs: @Composable (Modifier) -> Unit = { modifier ->
+                StockUiSlot("workspace:content", modifier, owner) { content(Modifier.fillMaxSize()) }
+            }
             Scaffold(
                 contentColor = MaterialTheme.colorScheme.onBackground,
                 topBar = {
-                    if (needsRecovery && edit != null) Column {
-                        header(owner)
-                        IconButton(onClick = { edit("workspace:content") }) {
-                            Icon(painterResource(R.drawable.ic_ui_edit_pen), stringResource(R.string.ui_edit_library_workspace))
+                    Column {
+                        if (!sidebar) header(owner, null, null)
+                        if (needsRecovery && edit != null) {
+                            IconButton(onClick = { edit("workspace:content") }) {
+                                Icon(painterResource(R.drawable.ic_ui_edit_pen), stringResource(R.string.ui_edit_library_workspace))
+                            }
                         }
-                    } else header(owner)
+                    }
                 },
                 bottomBar = {
                     if (chrome != null) Column(Modifier.fillMaxWidth()) {
@@ -95,8 +114,12 @@ internal fun LibraryWorkspace(
                 },
                 snackbarHost = { SnackbarHost(snackbar) },
             ) { padding ->
-                StockUiSlot("workspace:content", Modifier.padding(padding).fillMaxSize()) {
-                    content(Modifier.fillMaxSize())
+                if (sidebar) {
+                    BoxWithConstraints(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()) {
+                        header(owner, maxHeight, songs)
+                    }
+                } else {
+                    songs(Modifier.padding(padding).fillMaxSize())
                 }
             }
         }

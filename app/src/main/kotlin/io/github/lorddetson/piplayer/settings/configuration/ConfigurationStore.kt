@@ -12,6 +12,7 @@ import io.github.lorddetson.piplayer.settings.AppLanguageSettings
 import io.github.lorddetson.piplayer.settings.AppearanceSettings
 import io.github.lorddetson.piplayer.settings.LibrarySettings
 import io.github.lorddetson.piplayer.settings.SettingsFiles
+import io.github.lorddetson.piplayer.settings.ThemeLayoutOrientation
 import io.github.lorddetson.piplayer.settings.UiCanvasSettings
 import io.github.lorddetson.piplayer.settings.UiIconAsset
 import io.github.lorddetson.piplayer.settings.iconAssets
@@ -99,7 +100,7 @@ internal class ConfigurationStore(
             language = locale.selected(locale.read()),
             library = settings.library.withStoredTabs(current),
             appearance = ConfigurationThemes.snapshot(current),
-        ))
+        ), currentVersion = true)
     }
 
     suspend fun preview(source: InputStream): ConfigurationPreviewResult =
@@ -311,13 +312,15 @@ internal class ConfigurationStore(
 
 private fun AppearancePatch.importedIcons(): Sequence<UiIconAsset> =
     (builtInOverrides.values.asSequence() + savedThemes.values.asSequence().map(SavedThemePatch::layout))
+        .flatMap { sequenceOf(it, it.landscape?.value).filterNotNull() }
         .flatMap { it.canvases.values.asSequence().mapNotNull { entry -> entry.value } }
         .iconAssets()
 
 private fun newlySelectedThemeIcons(before: Preferences, after: Preferences): Sequence<UiIconAsset> {
     val selected = AppearanceSettings.panelThemeId(after)
     if (selected == AppearanceSettings.panelThemeId(before)) return emptySequence()
-    return UiCanvasSettings.savedLayouts(after, selected).panels.values.asSequence().iconAssets()
+    return ThemeLayoutOrientation.entries.asSequence()
+        .flatMap { UiCanvasSettings.savedLayouts(after, selected, it).panels.values.asSequence() }.iconAssets()
 }
 
 private fun appearanceChanges(before: Preferences, after: Preferences): List<ConfigurationChange> {
@@ -326,8 +329,10 @@ private fun appearanceChanges(before: Preferences, after: Preferences): List<Con
     return jsonDiff(from, to) { path ->
         when (path.first()) {
             "savedThemes" -> path.size <= 2 || path.size == 3 && path.last() in setOf("palette", "layout") ||
-                path.size == 4 && path.last() == "canvases"
-            "builtInOverrides" -> path.size <= 2 || path.size == 3 && path.last() == "canvases"
+                path.size == 4 && path.last() in setOf("canvases", "landscape") ||
+                path.size == 5 && path.takeLast(2) == listOf("landscape", "canvases")
+            "builtInOverrides" -> path.size <= 2 || path.size == 3 && path.last() in setOf("canvases", "landscape") ||
+                path.size == 4 && path.takeLast(2) == listOf("landscape", "canvases")
             else -> false
         }
     }.map { (path, old, new) ->

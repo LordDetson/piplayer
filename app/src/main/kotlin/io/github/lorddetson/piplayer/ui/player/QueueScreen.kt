@@ -32,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -137,11 +138,12 @@ fun QueueScreen(
     val reorder = rememberReorderableLazyListState(list) { from, to ->
         shownState.value = shownState.value.toMutableList().apply { add(to.index, removeAt(from.index)) }
     }
-    var scrolled by remember(player) { mutableStateOf(false) }
-    LaunchedEffect(queue.entries) {
-        if (!scrolled && queue.entries.isNotEmpty()) {
-            scrolled = true
+    // The list restores its scroll position with the route, including when the controller reconnects.
+    var positioned by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(queue.entries, restored) {
+        if (!positioned && restored && queue.entries.isNotEmpty()) {
             list.scrollToItem(queue.currentPlace)
+            positioned = true
         }
     }
     Scaffold(

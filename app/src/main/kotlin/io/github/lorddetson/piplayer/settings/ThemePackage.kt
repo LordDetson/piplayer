@@ -2,6 +2,9 @@ package io.github.lorddetson.piplayer.settings
 
 import io.github.lorddetson.piplayer.library.customtabs.isCustomTabId
 import io.github.lorddetson.piplayer.settings.configuration.ConfigurationJsonReader
+import io.github.lorddetson.piplayer.settings.configuration.documentObject
+import io.github.lorddetson.piplayer.settings.configuration.documentString
+import io.github.lorddetson.piplayer.settings.configuration.errorShape
 import io.github.lorddetson.piplayer.settings.configuration.readUnit
 import io.github.lorddetson.piplayer.settings.librarytabs.LibraryPanelDocument
 import io.github.lorddetson.piplayer.settings.librarytabs.LibraryPanelLayout
@@ -29,6 +32,18 @@ internal data class ThemePackage(
     val canvases: UiThemeCanvases? = null,
     val shapes: ThemeShapes? = null,
     val libraryRows: LibraryRowOptions? = null,
+    val landscape: ThemePackageLayout? = null,
+)
+
+internal data class ThemePackageLayout(
+    val layout: NowPlayingLayout? = null,
+    val panel: LibraryPanelLayout? = null,
+    val player: NowPlayingPanel? = null,
+    val miniPlayer: MiniPlayerPanel? = null,
+    val navigation: BottomNavigationLayout? = null,
+    val canvases: UiThemeCanvases? = null,
+    val shapes: ThemeShapes? = null,
+    val libraryRows: LibraryRowOptions? = null,
 )
 
 internal sealed interface ThemePackageRead {
@@ -40,7 +55,8 @@ internal sealed interface ThemePackageRead {
 }
 
 internal object ThemePackageCodec {
-    const val MAX_BYTES = 512 * 1024
+    const val MAX_BYTES = 1_536 * 1024
+    private const val SINGLE_LAYOUT_MAX_BYTES = 512 * 1024
     const val LEGACY_MAX_BYTES = 32 * 1024
     private const val PALETTE_VERSION = 1
     private const val PANEL_VERSION = 2
@@ -53,15 +69,29 @@ internal object ThemePackageCodec {
     private const val WORKSPACE_VERSION = 9
     private const val GESTURE_VERSION = 10
     private const val THEME_OPTIONS_VERSION = 11
+    private const val ORIENTATION_LAYOUT_VERSION = 12
     private const val MAX_NAME_LENGTH = 80
 
     fun encode(theme: ThemePackage): ByteArray {
         require(validName(theme.name) && theme.palette.hasValidColors)
         val defaultPanel = LibraryPanelLayout()
         val projection = theme.canvases?.withoutCustomTabs(theme.panel ?: defaultPanel, ::isCustomTabId)
+        val landscapeProjection = theme.landscape?.let { landscape ->
+            require(landscape.canvases?.gestures?.isEmpty != false)
+            val geometry = landscape.canvases ?: UiThemeCanvases()
+            val profile = theme.canvases?.gestures ?: UiGestureProfile()
+            geometry.copy(gestures = profile).withoutCustomTabs(landscape.panel ?: defaultPanel, ::isCustomTabId)
+        }
         val stockPanel = projection?.panel?.takeUnless { theme.panel == null && it == defaultPanel }
             ?: theme.panel?.withoutTabs(::isCustomTabId)
-        val stockCanvases = projection?.canvases
+        val stockCanvases = projection?.canvases?.let { projected ->
+            if (landscapeProjection == null) projected else projected.copy(
+                gestures = requireNotNull(theme.canvases).gestures.retainTabProjection(
+                    listOf(projected.gestures, landscapeProjection.canvases.gestures),
+                ),
+            )
+        }
+        val landscape = theme.landscape?.let { encodeLandscape(it, requireNotNull(landscapeProjection)) }
         val panel = stockPanel?.let(LibraryPanelDocument::from)
         require(panel == null || panel.toLayout() == stockPanel)
         val player = theme.player?.let(NowPlayingPanelDocument::from)
@@ -72,6 +102,7 @@ internal object ThemePackageCodec {
         require(navigation == null || navigation.toLayout() == theme.navigation)
         require(stockCanvases?.isValid != false)
         val version = when {
+            landscape != null -> ORIENTATION_LAYOUT_VERSION
             theme.shapes != null || theme.libraryRows != null -> THEME_OPTIONS_VERSION
             stockCanvases?.gestures?.isEmpty == false -> GESTURE_VERSION
             stockCanvases?.hasWorkspaceOptions == true -> WORKSPACE_VERSION
@@ -90,8 +121,9 @@ internal object ThemePackageCodec {
                 panel, player, miniPlayer, navigation, stockCanvases,
                 theme.shapes?.let(ThemeOptionsJson::writeShapes),
                 theme.libraryRows?.let(ThemeOptionsJson::writeLibraryRows),
+                landscape,
             ),
-        ).encodeToByteArray().also { require(it.size <= MAX_BYTES) }
+        ).encodeToByteArray().also { require(it.size <= maxBytes(version)) }
     }
 
     /** The caller owns the stream. The byte limit also applies to providers with no reported file size. */
@@ -102,7 +134,13 @@ internal object ThemePackageCodec {
             while (length < buffer.size) {
                 val count = source.read(buffer, length, buffer.size - length)
                 if (count < 0) break
-                length += count
+                if (count > 0) {
+                    length += count
+                } else {
+                    val byte = source.read()
+                    if (byte < 0) break
+                    buffer[length++] = byte.toByte()
+                }
             }
         } catch (_: IOException) {
             return ThemePackageRead.Unreadable
@@ -115,13 +153,14 @@ internal object ThemePackageCodec {
             val header = Json.parseToJsonElement(text) as? JsonObject ?: return ThemePackageRead.Invalid
             val version = (header["version"] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
                 ?: return ThemePackageRead.Invalid
-            if (version !in PALETTE_VERSION..THEME_OPTIONS_VERSION) return ThemePackageRead.UnsupportedVersion
+            if (length > maxBytes(version)) return ThemePackageRead.TooLarge
+            if (version !in PALETTE_VERSION..ORIENTATION_LAYOUT_VERSION) return ThemePackageRead.UnsupportedVersion
             val parsed = if (version >= THEME_OPTIONS_VERSION) ConfigurationJsonReader(text).read() else header
-            if (version < CANVAS_VERSION && length > LEGACY_MAX_BYTES) return ThemePackageRead.TooLarge
             if (version < CANVAS_VERSION && !hasBoundedStructure(text, maxDepth = 2, allowArrays = false)) return ThemePackageRead.Invalid
             if (version in CANVAS_VERSION until GESTURE_VERSION && !hasBoundedStructure(text, maxDepth = 9)) return ThemePackageRead.Invalid
             if (!hasVersionFields(version, parsed)) return ThemePackageRead.Invalid
             if (version < THEME_OPTIONS_VERSION && ("shapes" in parsed || "libraryRows" in parsed)) return ThemePackageRead.Invalid
+            if (version < ORIENTATION_LAYOUT_VERSION && "landscape" in parsed) return ThemePackageRead.Invalid
 
             val palette = parsed["palette"] as? JsonObject
             if (palette?.values?.any { it is JsonPrimitive && it.isString } == true) return ThemePackageRead.Invalid
@@ -150,17 +189,65 @@ internal object ThemePackageCodec {
             val hasGestureField = (parsed["canvases"] as? JsonObject)?.containsKey("gestures") == true
             if (version < THEME_OPTIONS_VERSION && (version == GESTURE_VERSION) != hasGestureField) return ThemePackageRead.Invalid
             if (hasGestureField != (canvases?.gestures?.isEmpty == false)) return ThemePackageRead.Invalid
-            if (canvases != null && hidesLibraryGestureReplacement(canvases, panel)) return ThemePackageRead.Invalid
+            if (version < ORIENTATION_LAYOUT_VERSION && canvases != null && hidesLibraryGestureReplacement(canvases, panel)) {
+                return ThemePackageRead.Invalid
+            }
             ThemePackageRead.Loaded(ThemePackage(
                 document.name, base, document.palette, layout, panel, player, miniPlayer, navigation, canvases,
                 parsed["shapes"]?.let(ThemeOptionsJson::readShapes),
                 parsed["libraryRows"]?.let(ThemeOptionsJson::readLibraryRows),
+                parsed["landscape"]?.let(::decodeLandscape),
             ))
         } catch (_: CharacterCodingException) {
             ThemePackageRead.Invalid
         } catch (_: IllegalArgumentException) {
             ThemePackageRead.Invalid
         }
+    }
+
+    private fun maxBytes(version: Int): Int = when (version) {
+        in PALETTE_VERSION until CANVAS_VERSION -> LEGACY_MAX_BYTES
+        ORIENTATION_LAYOUT_VERSION -> MAX_BYTES
+        else -> SINGLE_LAYOUT_MAX_BYTES
+    }
+
+    private fun encodeLandscape(layout: ThemePackageLayout, projection: TabCanvasProjection): LayoutDocument {
+        val defaultPanel = LibraryPanelLayout()
+        val stockPanel = projection.panel.takeUnless { layout.panel == null && it == defaultPanel }
+        val canvases = projection.canvases.copy(gestures = UiGestureProfile()).takeUnless { layout.canvases == null && it.isEmpty }
+        require(canvases?.isValid != false)
+        return LayoutDocument(
+            layout = layout.layout?.stored,
+            panel = stockPanel?.let(LibraryPanelDocument::from)?.also { require(it.toLayout() == stockPanel) },
+            player = layout.player?.let(NowPlayingPanelDocument::from)?.also { require(it.toPanel() == layout.player) },
+            miniPlayer = layout.miniPlayer?.let(MiniPlayerPanelDocument::from)?.also { require(it.toPanel() == layout.miniPlayer) },
+            navigation = layout.navigation?.let(BottomNavigationDocument::from)?.also { require(it.toLayout() == layout.navigation) },
+            canvases = canvases,
+            shapes = layout.shapes?.let(ThemeOptionsJson::writeShapes),
+            libraryRows = layout.libraryRows?.let(ThemeOptionsJson::writeLibraryRows),
+        )
+    }
+
+    private fun decodeLandscape(value: JsonElement): ThemePackageLayout {
+        val fields = value.documentObject("layout", "panel", "player", "miniPlayer", "navigation", "canvases", "shapes", "libraryRows")
+        return ThemePackageLayout(
+            layout = fields["layout"]?.let { field ->
+                val id = field.documentString()
+                NowPlayingLayout.entries.firstOrNull { it.stored == id } ?: errorShape()
+            },
+            panel = fields["panel"]?.let { it.readUnit(LibraryPanelDocument.serializer()).toLayout() ?: errorShape() },
+            player = fields["player"]?.let { it.readUnit(NowPlayingPanelDocument.serializer()).toPanel() ?: errorShape() },
+            miniPlayer = fields["miniPlayer"]?.let { it.readUnit(MiniPlayerPanelDocument.serializer()).toPanel() ?: errorShape() },
+            navigation = fields["navigation"]?.let { it.readUnit(BottomNavigationDocument.serializer()).toLayout() ?: errorShape() },
+            canvases = fields["canvases"]?.let {
+                it.documentObject("panels")
+                it.readUnit(UiThemeCanvases.serializer()).also { layout ->
+                    require(layout.isValid && layout.referencedCustomTabIds().isEmpty())
+                }
+            },
+            shapes = fields["shapes"]?.let(ThemeOptionsJson::readShapes),
+            libraryRows = fields["libraryRows"]?.let(ThemeOptionsJson::readLibraryRows),
+        )
     }
 
     internal fun validName(name: String): Boolean = name.length <= MAX_NAME_LENGTH && name.isNotBlank() &&
@@ -255,6 +342,19 @@ internal object ThemePackageCodec {
         val name: String,
         val base: String,
         val palette: ThemePalette = ThemePalette(),
+        val layout: String? = null,
+        val panel: LibraryPanelDocument? = null,
+        val player: NowPlayingPanelDocument? = null,
+        val miniPlayer: MiniPlayerPanelDocument? = null,
+        val navigation: BottomNavigationDocument? = null,
+        val canvases: UiThemeCanvases? = null,
+        val shapes: JsonElement? = null,
+        val libraryRows: JsonElement? = null,
+        val landscape: LayoutDocument? = null,
+    )
+
+    @Serializable
+    private data class LayoutDocument(
         val layout: String? = null,
         val panel: LibraryPanelDocument? = null,
         val player: NowPlayingPanelDocument? = null,

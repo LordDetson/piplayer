@@ -7,8 +7,10 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.rememberNavBackStack
 import io.github.lorddetson.piplayer.settings.Appearance
@@ -26,6 +28,10 @@ import io.github.lorddetson.piplayer.playback.OpenWith
 import io.github.lorddetson.piplayer.ui.PiPlayerApp
 import io.github.lorddetson.piplayer.ui.Places
 import io.github.lorddetson.piplayer.ui.SongsRoute
+import io.github.lorddetson.piplayer.ui.customization.LocalUiEditorDrafts
+import io.github.lorddetson.piplayer.ui.customization.UiEditorDrafts
+import io.github.lorddetson.piplayer.ui.customization.currentThemeLayoutOrientation
+import io.github.lorddetson.piplayer.ui.customization.themeLayoutOrientation
 import io.github.lorddetson.piplayer.ui.player.PlayerViewModel
 import io.github.lorddetson.piplayer.ui.theme.PiPlayerTheme
 import io.github.lorddetson.piplayer.ui.theme.ThemeWindow
@@ -33,6 +39,7 @@ import io.github.lorddetson.piplayer.ui.theme.ThemeWindow
 class MainActivity : ComponentActivity() {
 
     private val playerViewModel: PlayerViewModel by viewModels()
+    private val uiEditorDrafts by viewModels<UiEditorDrafts>()
     private val identification by viewModels<IdentificationRequestViewModel>()
     private var pickerState = IdentificationPickerState.IDLE
     private var readyForIdentificationPicker = false
@@ -51,7 +58,7 @@ class MainActivity : ComponentActivity() {
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(newBase)
         // Read before the first frame, so that the app never starts in the other theme (docs/library.md §3.6).
-        initialAppearance = AppearanceSettings(newBase).read()
+        initialAppearance = AppearanceSettings(newBase).read(newBase.resources.configuration.themeLayoutOrientation())
         AppLanguageSettings.configurationOverride(newBase, ThemeWindow.override(initialAppearance.theme))
             ?.let(::applyOverrideConfiguration)
     }
@@ -66,7 +73,10 @@ class MainActivity : ComponentActivity() {
         val appearanceSettings = AppearanceSettings(this)
         setContent {
             val backStack = rememberNavBackStack(SongsRoute)
-            val appearance by appearanceSettings.appearance.collectAsStateWithLifecycle(initialAppearance)
+            val orientation = currentThemeLayoutOrientation()
+            val appearanceFlow = remember(orientation) { appearanceSettings.appearance(orientation) }
+            val appearance by appearanceFlow.collectAsStateWithLifecycle(initialAppearance)
+            LaunchedEffect(appearance.themeId) { uiEditorDrafts.retainTheme(appearance.themeId) }
             LaunchedEffect(appearance.theme) {
                 ThemeWindow.follow(this@MainActivity, appearance.theme, initialAppearance.theme)
             }
@@ -80,13 +90,15 @@ class MainActivity : ComponentActivity() {
                 // Test tags double as resource IDs, so that the checks of the release build find elements by them
                 // (docs/library.md §2.2).
                 Box(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
-                    PiPlayerApp(
-                        playerViewModel,
-                        nowPlayingLayout = appearance.nowPlayingLayout,
-                        backStack = backStack,
-                        nowPlayingMoodBackground = appearance.nowPlayingMoodBackground,
-                        identificationRequests = identification.results,
-                    )
+                    CompositionLocalProvider(LocalUiEditorDrafts provides uiEditorDrafts) {
+                        PiPlayerApp(
+                            playerViewModel,
+                            nowPlayingLayout = appearance.nowPlayingLayout,
+                            backStack = backStack,
+                            nowPlayingMoodBackground = appearance.nowPlayingMoodBackground,
+                            identificationRequests = identification.results,
+                        )
+                    }
                 }
             }
         }
