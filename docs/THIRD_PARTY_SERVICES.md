@@ -58,12 +58,20 @@ again before the first Google Play release.
 - **Hosts:** `coverartarchive.org`, which redirects image requests to the Internet Archive (`archive.org`).
 - **Receives:** the MusicBrainz ID of the release or release group in the request path. Covers of albums without a
   cover of their own are also fetched in the background while such albums are shown in lists.
-- **Terms** (last read 2026-10-18):
+- **Storage:** covers can remain in the app's on-device artwork cache. Confirmed tag edits can embed a selected
+  image, and the folder export action can save a local `cover.jpg`.
+- **Terms** (last read 2026-12-07):
   - Service: https://coverartarchive.org/
   - API: https://musicbrainz.org/doc/Cover_Art_Archive/API
-  - Policy (covers stay copyrighted by their rights holders, "use at your own risk"):
+  - Cover Art Archive identifies the respective rights holders as the copyright owners of the images.
     https://musicbrainz.org/doc/Cover_Art_Archive
-  - The Internet Archive's own terms: not read yet; to be read before the Google Play release.
+  - The Internet Archive's general terms limit collection access to scholarship and research and require
+    copyright-compliant use. Its rights guide explains that any item-specific license depends on the item.
+    [Terms of Use](https://archive.org/about/terms) and
+    [Rights](https://archivesupport.zendesk.com/hc/en-us/articles/360014759692-Rights).
+- **Open for the Play release (PIM-42):** establish whether the current terms cover background thumbnails,
+  the on-device cache and user-confirmed writes in a public player. Review artwork rights separately for any
+  images used in store materials or bundled with PiPlayer.
 
 ## Planned services
 
