@@ -532,19 +532,28 @@ class PiPlayerAppTest {
             compose.onNode(hasContentDescription(text(R.string.player_equalizer)) and inNowPlaying)
                 .performScrollTo().performClick()
             compose.onNodeWithTag("equalizer-sheet").assertIsDisplayed()
-            val mode = compose.onNodeWithTag("equalizer-advanced")
-            val enabled = compose.onNodeWithTag("equalizer-enabled")
+            val modeTag = "equalizer-advanced"
+            val enabledTag = "equalizer-enabled"
+            compose.waitUntilExactlyOneExists(hasTestTag(modeTag), timeoutMillis = 5_000)
+            compose.waitUntilExactlyOneExists(hasTestTag(enabledTag), timeoutMillis = 5_000)
+            val mode = compose.onNodeWithTag(modeTag)
+            val enabled = compose.onNodeWithTag(enabledTag)
             mode.assertIsOff()
             enabled.assertIsOff().performClick()
+            waitForEqualizerSwitch(enabledTag, ToggleableState.On)
+            mode.performClick()
+            waitForEqualizerSwitch(modeTag, ToggleableState.On)
             enabled.assertIsOn()
             mode.performClick()
-            mode.assertIsOn()
-            enabled.assertIsOn()
-            mode.performClick()
-            mode.assertIsOff()
+            waitForEqualizerSwitch(modeTag, ToggleableState.Off)
             enabled.assertIsOn()
         }
     }
+
+    private fun waitForEqualizerSwitch(tag: String, state: ToggleableState) = compose.waitUntilExactlyOneExists(
+        hasTestTag(tag) and SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, state),
+        timeoutMillis = 5_000,
+    )
 
     @Test
     fun rotatingKeepsTheEqualizerPresetNameDraft() =

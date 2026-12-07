@@ -9,8 +9,10 @@ import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -114,8 +116,8 @@ class EqualizerSheetTest {
         input.writeText("GraphicEQ: " + points.joinToString("; ") { "${it.frequencyHz} ${it.gainDb}" })
         scrollAndClick("equalizer-import")
         compose.waitUntil(5_000) { current().curve == EqualizerCurve.GraphicResponse(points) }
-        compose.onNodeWithTag("equalizer-enabled").assertIsOn()
-        scrollAndClick("equalizer-advanced")
+        awaitToggleOn("equalizer-enabled")
+        openAdvanced()
         scrollAndClick("equalizer-point-126")
         compose.onNodeWithTag("equalizer-gain").performTextReplacement("-4.125")
         compose.onNodeWithTag("equalizer-point-save").performClick()
@@ -136,7 +138,7 @@ class EqualizerSheetTest {
         input.writeText("Preamp: -6 dB\nFilter 1: ON LSC Fc 105.5 Hz Gain 2.5 dB Q 0.71")
         scrollAndClick("equalizer-import")
         compose.waitUntil(5_000) { current().curve is EqualizerCurve.Parametric }
-        scrollAndClick("equalizer-advanced")
+        openAdvanced()
         scrollAndClick("equalizer-filter-0")
         compose.onNodeWithTag("equalizer-quality").performTextReplacement("0.8125")
         compose.onNodeWithTag("equalizer-filter-save").performClick()
@@ -163,7 +165,7 @@ class EqualizerSheetTest {
         input.writeText("Filter: ON PEQ Fc 12000 Hz Gain 9 dB BW Oct 1.3\nFilter: ON LS 6dB Fc 100 Hz Gain 6 dB")
         scrollAndClick("equalizer-import")
         compose.waitUntil(5_000) { (current().curve as? EqualizerCurve.Parametric)?.filters?.size == 2 }
-        scrollAndClick("equalizer-advanced")
+        openAdvanced()
         scrollAndClick("equalizer-filter-0")
         compose.onNodeWithTag("equalizer-bandwidth").performTextReplacement("1.45")
         compose.onNodeWithTag("equalizer-filter-save").performClick()
@@ -181,6 +183,17 @@ class EqualizerSheetTest {
     }
 
     private fun current(): EqualizerOptions = runBlocking { PlaybackOptionsStore(file).current().equalizer }
+
+    private fun openAdvanced() {
+        val tag = "equalizer-advanced"
+        scrollAndClick(tag)
+        awaitToggleOn(tag)
+    }
+
+    private fun awaitToggleOn(tag: String) {
+        val switchedOn = hasTestTag(tag) and SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.On)
+        compose.waitUntil(5_000) { compose.onAllNodes(switchedOn).fetchSemanticsNodes().size == 1 }
+    }
 
     private fun scrollAndClick(tag: String) {
         compose.onNodeWithTag("equalizer-sheet").performScrollToNode(hasTestTag(tag))
